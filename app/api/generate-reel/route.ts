@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+﻿import { NextRequest, NextResponse } from "next/server";
 
 type JsonObject = Record<string, unknown>;
 type SupportedAspectRatio = "1:1" | "9:16" | "16:9" | "4:5";
@@ -120,7 +120,7 @@ type GenerateReelRequest = {
   scene?: SimplifiedScene;
   reelDuration?: "15" | "30";
   aspectRatio?: SupportedAspectRatio;
-  hasReferenceImage?: boolean;
+  hasReferenceImage?: boolean; referenceImageUrl?: string | null;
 };
 
 function getOpenRouterApiKey(): string {
@@ -216,7 +216,7 @@ function buildScenePrompt(
   const sceneNumber = Number(scene.scene ?? 1);
 
   return `
-POSTOLL — PROFESSIONAL AI VIDEO PRODUCTION PROMPT
+POSTOLL â€” PROFESSIONAL AI VIDEO PRODUCTION PROMPT
 
 Generate ONE cinematic video generation unit belonging to a larger
 ${reelDuration}-second social-media film.
@@ -278,7 +278,8 @@ Negative prompt: ${scene.negativePrompt ?? ""}
 async function createVideoJob(
   apiKey: string,
   prompt: string,
-  aspectRatio: SupportedAspectRatio
+  aspectRatio: SupportedAspectRatio,
+  referenceImageUrl?: string | null
 ): Promise<string> {
   const model =
     process.env.OPENROUTER_VIDEO_MODEL || "bytedance-seed/seedance-2.0-mini";
@@ -296,6 +297,7 @@ async function createVideoJob(
       prompt,
       duration: 8,
       aspect_ratio: aspectRatio,
+      ...(referenceImageUrl ? { frame_images: [{ url: referenceImageUrl, frame_type: "first_frame" }] } : {}),
     }),
   });
 
@@ -496,7 +498,7 @@ export async function POST(request: NextRequest) {
     );
 
     const apiKey = getOpenRouterApiKey();
-    const jobId = await createVideoJob(apiKey, prompt, aspectRatio);
+    const jobId = await createVideoJob(apiKey, prompt, aspectRatio, body.referenceImageUrl || null);
     const result = await waitForVideoJob(apiKey, jobId);
     const videoUrl = extractVideoUrl(result);
 
@@ -536,3 +538,5 @@ export async function POST(request: NextRequest) {
     );
   }
 }
+
+
