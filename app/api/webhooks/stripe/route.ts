@@ -5,6 +5,8 @@ import { claimWebhookEvent } from "@/lib/security/payments";
 import { PLAN_CONFIGS, getPlanConfig, type PlanTier } from "@/lib/plans";
 import {
   grantPlanCreditsForBillingEvent,
+  inferPlanTierFromNameOrAmount,
+  isValidPlanTier,
   recordBillingTransaction,
   resolvePlanFromStripePriceId,
   sendBillingReceiptEmail,
@@ -15,25 +17,149 @@ import {
 
 export const dynamic = "force-dynamic";
 
-function isValidTier(val: unknown): val is PlanTier {
-  return typeof val === "string" && val in PLAN_CONFIGS;
+function extractSubscriptionIdFromInvoice(invoice: Stripe.Invoice): string | null {
+  const invRecord = invoice as unknown as {
+    subscription?: string | { id?: string } | null;
+    parent?: {
+      subscription_details?: {
+        subscription?: string | { id?: string } | null;
+      } | null;
+    } | null;
+    lines?: {
+      data?: Array<{
+        parent?: {
+          subscription_item_details?: {
+            subscription?: string | { id?: string } | null;
+          } | null;
+        } | null;
+      }>;
+    } | null;
+  };
+
+  const candidates = [
+    invRecord.subscription,
+    invRecord.parent?.subscription_details?.subscription,
+    invRecord.lines?.data?.[0]?.parent?.subscription_item_details?.subscription,
+  ];
+
+  for (const cand of candidates) {
+    if (typeof cand === "string" && cand.trim()) return cand.trim();
+    if (cand && typeof cand === "object" && typeof cand.id === "string" && cand.id.trim()) {
+      return cand.id.trim();
+    }
+  }
+  return null;
 }
 
-function getStripeSubPeriodIso(sub: Stripe.Subscription, fallbackIso: string): {
+function getStripeSubPeriodIso(
+  sub: Stripe.Subscription,
+  fallbackStartIso: string,
+  billingCycle: BillingCycle
+): {
   periodStartIso: string;
   periodEndIso: string;
 } {
   const item = sub.items.data[0];
-  const rawStart =
-    (sub as unknown as { current_period_start?: number }).current_period_start ??
-    item?.current_period_start;
-  const rawEnd =
-    (sub as unknown as { current_period_end?: number }).current_period_end ??
-    item?.current_period_end;
+  const subRecord = sub as unknown as {
+    current_period_start?: number | null;
+    current_period_end?: number | null;
+  };
+  const itemRecord = item as unknown as {
+    current_period_start?: number | null;
+    current_period_end?: number | null;
+  };
+
+  const rawStart = subRecord.current_period_start ?? itemRecord?.current_period_start ?? null;
+  const rawEnd = subRecord.current_period_end ?? itemRecord?.current_period_end ?? null;
+
+  const periodStartIso = rawStart ? new Date(rawStart * 1000).toISOString() : fallbackStartIso;
+  const fallbackEndMs =
+    new Date(periodStartIso).getTime() +
+    (billingCycle === "yearly" ? 365 : 30) * 24 * 60 * 60 * 1000;
+  const periodEndIso = rawEnd ? new Date(rawEnd * 1000).toISOString() : new Date(fallbackEndMs).toISOString();
+
+  return { periodStartIso, periodEndIso };
+}
+
+async function resolveStripePlanAndCycle(params: {
+  stripe: Stripe;
+  subscriptionId?: string | null;
+  metadataTier?: unknown;
+  metadataCycle?: unknown;
+  fallbackProductName?: string | null;
+  fallbackAmountCents?: number | null;
+  fallbackCurrency?: string | null;
+  fallbackStartIso: string;
+}): Promise<{
+  planTier: PlanTier;
+  billingCycle: BillingCycle;
+  priceId: string | null;
+  periodStartIso: string;
+  periodEndIso: string;
+  cancelAtPeriodEnd: boolean;
+}> {
+  let billingCycle: BillingCycle =
+    params.metadataCycle === "yearly" ? "yearly" : "monthly";
+  let priceId: string | null = null;
+  let periodStartIso = params.fallbackStartIso;
+  let periodEndIso = new Date(
+    new Date(params.fallbackStartIso).getTime() +
+      (billingCycle === "yearly" ? 365 : 30) * 24 * 60 * 60 * 1000
+  ).toISOString();
+  let cancelAtPeriodEnd = false;
+  let productName: string | null = params.fallbackProductName ?? null;
+  let resolvedTier: PlanTier | null = isValidPlanTier(params.metadataTier)
+    ? params.metadataTier
+    : null;
+
+  if (params.subscriptionId) {
+    const sub = await params.stripe.subscriptions.retrieve(params.subscriptionId, {
+      expand: ["items.data.price.product"],
+    });
+    const firstItem = sub.items.data[0];
+    const priceObj = firstItem?.price;
+    priceId = typeof priceObj === "string" ? priceObj : priceObj?.id ?? null;
+
+    if (typeof priceObj === "object" && priceObj?.recurring?.interval === "year") {
+      billingCycle = "yearly";
+    } else if (typeof priceObj === "object" && priceObj?.recurring?.interval === "month") {
+      billingCycle = "monthly";
+    }
+
+    if (typeof priceObj === "object" && priceObj?.product && typeof priceObj.product === "object" && "name" in priceObj.product) {
+      productName = String(priceObj.product.name || productName || "");
+    }
+
+    const mappedByPrice = resolvePlanFromStripePriceId(priceId);
+    if (mappedByPrice) {
+      resolvedTier = mappedByPrice.planTier;
+      billingCycle = mappedByPrice.billingCycle;
+    } else if (isValidPlanTier(sub.metadata?.plan_tier)) {
+      resolvedTier = sub.metadata.plan_tier;
+      if (sub.metadata?.billing_cycle === "yearly") billingCycle = "yearly";
+    }
+
+    const period = getStripeSubPeriodIso(sub, params.fallbackStartIso, billingCycle);
+    periodStartIso = period.periodStartIso;
+    periodEndIso = period.periodEndIso;
+    cancelAtPeriodEnd = Boolean(sub.cancel_at_period_end);
+  }
+
+  if (!resolvedTier) {
+    resolvedTier = inferPlanTierFromNameOrAmount({
+      productName,
+      amountCents: params.fallbackAmountCents,
+      currency: params.fallbackCurrency,
+    });
+  }
 
   return {
-    periodStartIso: rawStart ? new Date(rawStart * 1000).toISOString() : fallbackIso,
-    periodEndIso: rawEnd ? new Date(rawEnd * 1000).toISOString() : fallbackIso,
+    planTier: resolvedTier ?? "scheduler",
+    billingCycle,
+    priceId,
+    periodStartIso,
+    periodEndIso,
+    cancelAtPeriodEnd,
   };
 }
 
@@ -169,33 +295,17 @@ export async function POST(req: NextRequest) {
           );
         }
 
-        let planTier: PlanTier = isValidTier(session.metadata?.plan_tier)
-          ? session.metadata.plan_tier
-          : "scheduler";
-        let billingCycle: BillingCycle =
-          session.metadata?.billing_cycle === "yearly" ? "yearly" : "monthly";
-        let priceId: string | null = null;
-        let periodStartIso = occurredAtIso;
-        let periodEndIso = new Date(
-          event.created * 1000 +
-            (billingCycle === "yearly" ? 365 : 30) * 24 * 60 * 60 * 1000
-        ).toISOString();
+        const resolved = await resolveStripePlanAndCycle({
+          stripe,
+          subscriptionId,
+          metadataTier: session.metadata?.plan_tier,
+          metadataCycle: session.metadata?.billing_cycle,
+          fallbackAmountCents: session.amount_total ?? 0,
+          fallbackCurrency: session.currency || "usd",
+          fallbackStartIso: occurredAtIso,
+        });
 
-        if (subscriptionId) {
-          const sub = await stripe.subscriptions.retrieve(subscriptionId);
-          const firstItem = sub.items.data[0];
-          priceId = firstItem?.price?.id ?? null;
-          const mapped = resolvePlanFromStripePriceId(priceId);
-          if (mapped) {
-            planTier = mapped.planTier;
-            billingCycle = mapped.billingCycle;
-          } else if (firstItem?.price?.recurring?.interval === "year") {
-            billingCycle = "yearly";
-          }
-          const period = getStripeSubPeriodIso(sub, occurredAtIso);
-          periodStartIso = period.periodStartIso;
-          periodEndIso = period.periodEndIso;
-        }
+        const { planTier, billingCycle, priceId, periodStartIso, periodEndIso } = resolved;
 
         const billingDetails = {
           address: session.customer_details?.address ?? null,
@@ -288,9 +398,7 @@ export async function POST(req: NextRequest) {
         const invoice = event.data.object as Stripe.Invoice;
         const customerId =
           typeof invoice.customer === "string" ? invoice.customer : invoice.customer?.id ?? null;
-        const rawSub = (invoice as unknown as { subscription?: string | { id?: string } | null }).subscription;
-        const subscriptionId =
-          typeof rawSub === "string" ? rawSub : rawSub?.id ?? null;
+        const subscriptionId = extractSubscriptionIdFromInvoice(invoice);
 
         const userId = await resolveUserIdFromStripe({
           customerId,
@@ -302,33 +410,37 @@ export async function POST(req: NextRequest) {
           );
         }
 
-        let planTier: PlanTier = "scheduler";
-        let billingCycle: BillingCycle = "monthly";
-        let priceId: string | null = null;
-        let periodStartIso = invoice.period_start
+        const firstLine = invoice.lines?.data?.[0] as unknown as
+          | {
+              description?: string | null;
+              price?: { product?: string | { name?: string } | null } | null;
+            }
+          | undefined;
+        const lineProductName =
+          firstLine?.price?.product &&
+          typeof firstLine.price.product === "object" &&
+          "name" in firstLine.price.product
+            ? String(firstLine.price.product.name || "")
+            : firstLine?.description || null;
+
+        const fallbackStartIso = invoice.period_start
           ? new Date(invoice.period_start * 1000).toISOString()
           : occurredAtIso;
-        let periodEndIso = invoice.period_end
-          ? new Date(invoice.period_end * 1000).toISOString()
-          : new Date(event.created * 1000 + 30 * 24 * 60 * 60 * 1000).toISOString();
-        let cancelAtPeriodEnd = false;
 
-        if (subscriptionId) {
-          const sub = await stripe.subscriptions.retrieve(subscriptionId);
-          const firstItem = sub.items.data[0];
-          priceId = firstItem?.price?.id ?? null;
-          const mapped = resolvePlanFromStripePriceId(priceId);
-          if (mapped) {
-            planTier = mapped.planTier;
-            billingCycle = mapped.billingCycle;
-          } else if (isValidTier(sub.metadata?.plan_tier)) {
-            planTier = sub.metadata.plan_tier;
-            if (sub.metadata?.billing_cycle === "yearly") billingCycle = "yearly";
-          }
-          const period = getStripeSubPeriodIso(sub, periodStartIso);
-          periodStartIso = period.periodStartIso;
-          periodEndIso = period.periodEndIso;
-          cancelAtPeriodEnd = Boolean(sub.cancel_at_period_end);
+        const resolved = await resolveStripePlanAndCycle({
+          stripe,
+          subscriptionId,
+          fallbackProductName: lineProductName,
+          fallbackAmountCents: invoice.amount_paid ?? invoice.total ?? 0,
+          fallbackCurrency: invoice.currency || "usd",
+          fallbackStartIso,
+        });
+
+        let { planTier, billingCycle, priceId, periodStartIso, periodEndIso, cancelAtPeriodEnd } =
+          resolved;
+
+        if (!subscriptionId && invoice.period_end) {
+          periodEndIso = new Date(invoice.period_end * 1000).toISOString();
         }
 
         const eventKind =
@@ -432,9 +544,7 @@ export async function POST(req: NextRequest) {
         const invoice = event.data.object as Stripe.Invoice;
         const customerId =
           typeof invoice.customer === "string" ? invoice.customer : invoice.customer?.id ?? null;
-        const rawSub = (invoice as unknown as { subscription?: string | { id?: string } | null }).subscription;
-        const subscriptionId =
-          typeof rawSub === "string" ? rawSub : rawSub?.id ?? null;
+        const subscriptionId = extractSubscriptionIdFromInvoice(invoice);
 
         const userId = await resolveUserIdFromStripe({
           customerId,
@@ -442,26 +552,15 @@ export async function POST(req: NextRequest) {
         });
         if (!userId) break;
 
-        let planTier: PlanTier = "scheduler";
-        let billingCycle: BillingCycle = "monthly";
-        let priceId: string | null = null;
-        let periodStartIso = occurredAtIso;
-        let periodEndIso = occurredAtIso;
+        const resolved = await resolveStripePlanAndCycle({
+          stripe,
+          subscriptionId,
+          fallbackAmountCents: invoice.amount_due ?? invoice.total ?? 0,
+          fallbackCurrency: invoice.currency || "usd",
+          fallbackStartIso: occurredAtIso,
+        });
 
-        if (subscriptionId) {
-          const sub = await stripe.subscriptions.retrieve(subscriptionId);
-          const firstItem = sub.items.data[0];
-          priceId = firstItem?.price?.id ?? null;
-          const mapped = resolvePlanFromStripePriceId(priceId);
-          if (mapped) {
-            planTier = mapped.planTier;
-            billingCycle = mapped.billingCycle;
-          }
-          const period = getStripeSubPeriodIso(sub, occurredAtIso);
-          periodStartIso = period.periodStartIso;
-          periodEndIso = period.periodEndIso;
-        }
-
+        const { planTier, billingCycle, priceId, periodStartIso, periodEndIso } = resolved;
         const graceUntilIso = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString();
 
         const synced = await syncSubscriptionAndProfile({
@@ -536,16 +635,15 @@ export async function POST(req: NextRequest) {
 
         const firstItem = sub.items.data[0];
         const priceId = firstItem?.price?.id ?? null;
-        const mapped = resolvePlanFromStripePriceId(priceId);
+        const resolved = await resolveStripePlanAndCycle({
+          stripe,
+          subscriptionId: sub.id,
+          metadataTier: sub.metadata?.plan_tier,
+          metadataCycle: sub.metadata?.billing_cycle,
+          fallbackStartIso: occurredAtIso,
+        });
 
-        let planTier: PlanTier = mapped?.planTier ?? "scheduler";
-        let billingCycle: BillingCycle =
-          mapped?.billingCycle ??
-          (firstItem?.price?.recurring?.interval === "year" ? "yearly" : "monthly");
-
-        if (!mapped && isValidTier(sub.metadata?.plan_tier)) {
-          planTier = sub.metadata.plan_tier;
-        }
+        const { planTier, billingCycle, periodStartIso, periodEndIso } = resolved;
 
         let prevTier: PlanTier | null = null;
         if (adminDb) {
@@ -554,7 +652,7 @@ export async function POST(req: NextRequest) {
             .select("plan_tier")
             .eq("provider_subscription_id", sub.id)
             .maybeSingle();
-          if (existingSub && isValidTier(existingSub.plan_tier)) {
+          if (existingSub && isValidPlanTier(existingSub.plan_tier)) {
             prevTier = existingSub.plan_tier;
           }
         }
@@ -563,8 +661,6 @@ export async function POST(req: NextRequest) {
         if (sub.status === "past_due") nextStatus = "past_due";
         else if (sub.status === "canceled") nextStatus = "canceled";
         else if (sub.status === "paused") nextStatus = "paused";
-
-        const { periodStartIso, periodEndIso } = getStripeSubPeriodIso(sub, occurredAtIso);
 
         const synced = await syncSubscriptionAndProfile({
           userId,
@@ -586,10 +682,9 @@ export async function POST(req: NextRequest) {
           pausedAt: nextStatus === "paused" ? occurredAtIso : null,
         });
 
-        const previousTier = prevTier;
-        const isPlanChange = previousTier !== null && previousTier !== planTier;
+        const isPlanChange = prevTier !== null && prevTier !== planTier;
         const eventKind = isPlanChange
-          ? PLAN_CONFIGS[planTier].monthlyPriceUsd >= PLAN_CONFIGS[previousTier].monthlyPriceUsd
+          ? PLAN_CONFIGS[planTier].monthlyPriceUsd >= PLAN_CONFIGS[prevTier!].monthlyPriceUsd
             ? "upgraded"
             : "downgraded"
           : sub.cancel_at_period_end
@@ -635,10 +730,14 @@ export async function POST(req: NextRequest) {
 
         const firstItem = sub.items.data[0];
         const priceId = firstItem?.price?.id ?? null;
-        const mapped = resolvePlanFromStripePriceId(priceId);
-        const planTier: PlanTier = mapped?.planTier ?? "scheduler";
-        const billingCycle: BillingCycle = mapped?.billingCycle ?? "monthly";
-        const { periodStartIso, periodEndIso } = getStripeSubPeriodIso(sub, occurredAtIso);
+        const resolved = await resolveStripePlanAndCycle({
+          stripe,
+          subscriptionId: sub.id,
+          metadataTier: sub.metadata?.plan_tier,
+          metadataCycle: sub.metadata?.billing_cycle,
+          fallbackStartIso: occurredAtIso,
+        });
+        const { planTier, billingCycle, periodStartIso, periodEndIso } = resolved;
 
         const synced = await syncSubscriptionAndProfile({
           userId,

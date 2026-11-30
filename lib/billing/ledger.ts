@@ -61,6 +61,41 @@ const STRIPE_PRICE_ENV_MAP: Record<PlanTier, Record<BillingCycle, string>> = {
   },
 };
 
+export function isValidPlanTier(val: unknown): val is PlanTier {
+  return typeof val === "string" && val in PLAN_CONFIGS;
+}
+
+export function inferPlanTierFromNameOrAmount(params: {
+  productName?: string | null;
+  amountCents?: number | null;
+  currency?: string | null;
+}): PlanTier | null {
+  const normalizedName = (params.productName || "").toLowerCase();
+  if (normalizedName.includes("scheduler pro") || normalizedName.includes("scheduler_pro")) {
+    return "scheduler_pro";
+  }
+  if (normalizedName.includes("creator")) {
+    return "creator";
+  }
+  if (normalizedName.includes("growth")) {
+    return "growth";
+  }
+  if (normalizedName.includes("scheduler")) {
+    return "scheduler";
+  }
+
+  const currency = (params.currency || "usd").toLowerCase();
+  const amount = Number(params.amountCents ?? 0);
+  if (currency === "usd" && amount > 0) {
+    if (amount >= 3500) return "growth";
+    if (amount >= 2100) return "creator";
+    if (amount >= 1200) return "scheduler_pro";
+    if (amount >= 500) return "scheduler";
+  }
+
+  return null;
+}
+
 export function getStripePriceId(planTier: PlanTier, billingCycle: BillingCycle): string | null {
   const envKey = STRIPE_PRICE_ENV_MAP[planTier]?.[billingCycle];
   if (!envKey) return null;
@@ -119,7 +154,7 @@ export async function sendBillingReceiptEmail(params: {
   const subject =
     params.eventKind === "payment_failed"
       ? `[Postoll] Action Required: Payment Failed for ${params.planName}`
-      : `[Postoll] Billing Receipt & Invoice â€” ${params.planName} (${formattedAmount})`;
+      : `[Postoll] Billing Receipt & Invoice — ${params.planName} (${formattedAmount})`;
 
   const html = `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e5e7eb; border-radius: 10px; color: #111827;">
@@ -344,7 +379,6 @@ export async function grantPlanCreditsForBillingEvent(params: {
     return { granted: 0, newBalance: null };
   }
 
-  // Idempotency guard via payment_webhook_events under credit_grant namespace
   const creditEventId = `credit_${params.eventKey}`;
   const { error: claimErr } = await adminDb
     .from("payment_webhook_events")
@@ -357,7 +391,6 @@ export async function grantPlanCreditsForBillingEvent(params: {
     });
 
   if (claimErr) {
-    // Already granted for this billing event
     return { granted: 0, newBalance: null };
   }
 
