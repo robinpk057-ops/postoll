@@ -132,7 +132,9 @@ function getOpenRouterApiKey(): string {
 
 function sanitizePromptText(input: string): string {
   return input
-    .replace(/\b(pixar|disney|dreamworks|ghibli|illumination|nickelodeon|cartoon network|sora)\b/gi, "stylized")
+    .replace(/\b(pixar|disney|dreamworks|ghibli|illumination|nickelodeon|cartoon network|sora|marvel|dc comics)\b/gi, "stylized")
+    .replace(/\b(teenage mutant ninja turtles?|ninja turtles?|tmnt|michelangelo|leonardo|donatello|raphael)\b/gi, "original stylized cartoon turtle")
+    .replace(/\b(super mario|mario|luigi|sonic|pikachu|pokemon|pokémon|spider-?man|batman|superman|mickey mouse|spongebob|minion|minions)\b/gi, "original stylized cartoon character")
     .trim();
 }
 
@@ -570,16 +572,38 @@ export async function POST(request: NextRequest) {
     });
 
     const apiKey = getOpenRouterApiKey();
-    const jobId = await createVideoJob({
-      apiKey,
-      prompt,
-      aspectRatio,
-      previousFrameUrl,
-      referenceImageUrl,
-      generateAudio: voiceEnabled,
-    });
+    let jobId: string;
+    let result: JsonObject;
 
-    const result = await waitForVideoJob(apiKey, jobId);
+    try {
+      jobId = await createVideoJob({
+        apiKey,
+        prompt,
+        aspectRatio,
+        previousFrameUrl,
+        referenceImageUrl,
+        generateAudio: voiceEnabled,
+      });
+      result = await waitForVideoJob(apiKey, jobId);
+    } catch (firstErr) {
+      const firstMsg = firstErr instanceof Error ? firstErr.message : String(firstErr);
+      if (referenceImageUrl && /copyright/i.test(firstMsg)) {
+        const fallbackPrompt = sanitizePromptText(
+          `${prompt}\n\n[ORIGINAL CHARACTER DESIGN NOTE: Render an original, non-copyrighted stylized character matching the described colors, proportions, and accessories without copying any trademarked franchise.]`
+        );
+        jobId = await createVideoJob({
+          apiKey,
+          prompt: fallbackPrompt,
+          aspectRatio,
+          previousFrameUrl,
+          referenceImageUrl: null,
+          generateAudio: voiceEnabled,
+        });
+        result = await waitForVideoJob(apiKey, jobId);
+      } else {
+        throw firstErr;
+      }
+    }
     const videoUrl = extractVideoUrl(result);
 
     if (!videoUrl) {
