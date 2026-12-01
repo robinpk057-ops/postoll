@@ -1,4 +1,4 @@
-﻿import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -17,14 +17,38 @@ function getFfmpegBinary(): string {
   return ffmpegPath;
 }
 
+async function ensureStorageBucketExists(): Promise<string> {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !serviceKey) return STORAGE_BUCKET;
+
+  const { createClient: createAdminClient } = await import("@supabase/supabase-js");
+  const admin = createAdminClient(url, serviceKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+
+  const { data: buckets } = await admin.storage.listBuckets();
+  const exists = Array.isArray(buckets) && buckets.some((b) => b.name === STORAGE_BUCKET);
+  if (!exists) {
+    const { error: createErr } = await admin.storage.createBucket(STORAGE_BUCKET, {
+      public: true,
+    });
+    if (createErr && Array.isArray(buckets) && buckets.length > 0) {
+      return buckets[0].name;
+    }
+  }
+  return STORAGE_BUCKET;
+}
+
 async function uploadBufferToStorage(
   supabase: Awaited<ReturnType<typeof createClient>>,
   objectPath: string,
   buffer: Buffer,
   contentType: string
 ): Promise<string> {
+  const bucketName = await ensureStorageBucketExists();
   const { error } = await supabase.storage
-    .from(STORAGE_BUCKET)
+    .from(bucketName)
     .upload(objectPath, buffer, {
       contentType,
       upsert: true,
@@ -34,7 +58,7 @@ async function uploadBufferToStorage(
     throw new Error(`Storage upload failed (${objectPath}): ${error.message}`);
   }
 
-  const { data } = supabase.storage.from(STORAGE_BUCKET).getPublicUrl(objectPath);
+  const { data } = supabase.storage.from(bucketName).getPublicUrl(objectPath);
   return data.publicUrl;
 }
 
