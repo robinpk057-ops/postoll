@@ -262,6 +262,7 @@ export default function AutomaticPostingPage() {
 
   const [selectedDays, setSelectedDays] = useState<number[]>([1, 2, 3, 4, 5]);
   const [postTime, setPostTime] = useState<string>("10:00");
+  const [contentFormat, setContentFormat] = useState<"video" | "image">("video");
   const [outputLanguage, setOutputLanguage] = useState<string>("en");
   const [targetMarket, setTargetMarket] = useState<string>("Global");
   const [userTimezone, setUserTimezone] = useState<string>(() => {
@@ -722,9 +723,9 @@ async function handleCombineClipsAndPublish(job: GeneratedJobItem) {
         body: JSON.stringify({
           workflowId,
           settings: {
-            content_format: "video",
+            content_format: contentFormat,
             visual_style: activePlan.style,
-            audio_mode: soundDialogueMode === "dialogue_and_sound" ? "voiceover_music" : soundDialogueMode === "sound_only" ? "music_only" : "mute",
+            audio_mode: contentFormat === "image" ? "mute" : soundDialogueMode === "dialogue_and_sound" ? "voiceover_music" : soundDialogueMode === "sound_only" ? "music_only" : "mute",
             aspect_ratio: aspectRatio,
             duration_seconds: safeDuration,
             voice_config: {
@@ -780,7 +781,7 @@ async function handleCombineClipsAndPublish(job: GeneratedJobItem) {
         day_of_week: dayOfWeek,
         slot_number: idx + 1,
         post_time: normalizedTime,
-        content_type: "reel",
+        content_type: contentFormat === "image" ? "image" : "reel",
         enabled: true,
         updated_at: nowIso,
       }));
@@ -1117,6 +1118,42 @@ async function handleCombineClipsAndPublish(job: GeneratedJobItem) {
                       </button>
                     );
                   })}
+                </div>
+
+                <div className="space-y-2">
+                  <label className="block text-sm font-medium text-neutral-100">
+                    Output Format
+                  </label>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <button
+                      type="button"
+                      onClick={() => setContentFormat("video")}
+                      className={`rounded-xl border p-3.5 text-left transition-all ${
+                        contentFormat === "video"
+                          ? "border-[#7C5CFF] bg-[#7C5CFF]/15 text-white"
+                          : "border-white/15 bg-[#161616] text-neutral-200 hover:border-white/35"
+                      }`}
+                    >
+                      <div className="text-sm font-bold">Reel / Short Video</div>
+                      <p className="mt-1 text-xs text-neutral-300">
+                        Multi-scene storyboard, voice/audio options, clip rendering, and stitched video output.
+                      </p>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setContentFormat("image")}
+                      className={`rounded-xl border p-3.5 text-left transition-all ${
+                        contentFormat === "image"
+                          ? "border-[#7C5CFF] bg-[#7C5CFF]/15 text-white"
+                          : "border-white/15 bg-[#161616] text-neutral-200 hover:border-white/35"
+                      }`}
+                    >
+                      <div className="text-sm font-bold">Static Image Post</div>
+                      <p className="mt-1 text-xs text-neutral-300">
+                        Single high-impact image post with caption &amp; direct publish—skips video clip stitching.
+                      </p>
+                    </button>
+                  </div>
                 </div>
 
                 {selectedPlanId === "custom" && (
@@ -1787,6 +1824,7 @@ async function handleCombineClipsAndPublish(job: GeneratedJobItem) {
     </AppShell>
   );
 }
+
 
 
 

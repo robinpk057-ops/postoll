@@ -238,6 +238,10 @@ export async function POST(req: NextRequest) {
     }
 
     const storyboard = job.storyboard_json || {};
+    const isStaticImageMode =
+      String((storyboard as Record<string, unknown>)?.content_format || "").toLowerCase() === "image" ||
+      String((job as Record<string, unknown>)?.content_format || "").toLowerCase() === "image" ||
+      String((job as Record<string, unknown>)?.content_type || "").toLowerCase() === "image";
     let workflowRefImageUrl: string | null =
       Array.isArray(storyboard.referenceAssets) &&
       typeof storyboard.referenceAssets[0]?.url === "string"
@@ -294,7 +298,88 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: safety.reason }, { status: 400 });
     }
 
-    const ffmpegBin = getFfmpegBinary();
+        if (isStaticImageMode) {
+      let staticImageUrl =
+        typeof (storyboard as Record<string, unknown>)?.imageUrl === "string" &&
+        String((storyboard as Record<string, unknown>).imageUrl).startsWith("http")
+          ? String((storyboard as Record<string, unknown>).imageUrl)
+          : typeof job.final_video_url === "string" && job.final_video_url.startsWith("http")
+          ? job.final_video_url
+          : workflowRefImageUrl;
+
+      if (!staticImageUrl) {
+        const firstScenePrompt =
+          Array.isArray(storyboard.scenes) && storyboard.scenes[0]
+            ? String((storyboard.scenes[0] as Record<string, unknown>).visualPrompt || "")
+            : "";
+        const imgRes = await fetch(`${req.nextUrl.origin}/api/generate-image`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(req.headers.get("cookie") ? { cookie: req.headers.get("cookie")! } : {}),
+          },
+          body: JSON.stringify({
+            prompt:
+              firstScenePrompt ||
+              storyboard.hook ||
+              storyboard.angleSummary ||
+              job.prompt ||
+              "Clean high-resolution social media post visual",
+            aspectRatio:
+              typeof storyboard.aspectRatio === "string" ? storyboard.aspectRatio : "4:5",
+          }),
+        });
+        if (imgRes.ok) {
+          const imgJson = await imgRes.json().catch(() => ({}));
+          if (typeof imgJson?.imageUrl === "string" && imgJson.imageUrl.startsWith("http")) {
+            staticImageUrl = imgJson.imageUrl;
+          } else if (typeof imgJson?.url === "string" && imgJson.url.startsWith("http")) {
+            staticImageUrl = imgJson.url;
+          }
+        }
+      }
+
+      if (!staticImageUrl) {
+        return NextResponse.json(
+          { error: "Unable to generate or resolve an image URL for this static image post." },
+          { status: 422 }
+        );
+      }
+
+      const uploadedStaticUrl = await uploadBufferToStorage(
+        supabase,
+        `published-images/${user.id}/${job.id}-${Date.now()}.png`,
+        await (await fetch(staticImageUrl)).arrayBuffer().then((b) => Buffer.from(b)),
+        "image/png"
+      ).catch(() => staticImageUrl!);
+
+      const { data: updatedImageJob } = await supabase
+        .from("generation_jobs")
+        .update({
+          status: "completed",
+          approval_status: "approved",
+          final_video_url: uploadedStaticUrl,
+          storyboard_json: {
+            ...storyboard,
+            content_format: "image",
+            imageUrl: uploadedStaticUrl,
+          },
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", job.id)
+        .eq("user_id", user.id)
+        .select("*")
+        .single();
+
+      return NextResponse.json({
+        ok: true,
+        mode: "image",
+        finalMediaUrl: uploadedStaticUrl,
+        job: updatedImageJob || { ...job, final_video_url: uploadedStaticUrl },
+      });
+    }
+
+const ffmpegBin = getFfmpegBinary();
     const clipPaths: string[] = [];
     const stitchedClips: Array<Record<string, unknown>> = [];
     let previousFrameUrl: string | null = null;
@@ -526,4 +611,5 @@ export async function POST(req: NextRequest) {
     fs.rmSync(workDir, { recursive: true, force: true });
   }
 }
+
 
