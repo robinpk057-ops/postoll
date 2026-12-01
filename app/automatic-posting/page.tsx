@@ -1700,6 +1700,13 @@ async function handleCombineClipsAndPublish(job: GeneratedJobItem) {
                           Status: <strong className="text-neutral-200">{job.status}</strong> ·
                           Approval:{" "}
                           <strong className="text-neutral-200">{job.approval_status}</strong> ·
+                          Format:{" "}
+                          <strong className="text-neutral-200">
+                            {String((job.storyboard_json as Record<string, unknown> | null)?.content_format || contentFormat) === "image"
+                              ? "Static Image"
+                              : "Reel / Video"}
+                          </strong>{" "}
+                          ·
                           Credits charged: {job.credits_charged}
                           {job.credits_refunded ? " (Refunded)" : ""}
                         </div>
@@ -1824,6 +1831,7 @@ async function handleCombineClipsAndPublish(job: GeneratedJobItem) {
     </AppShell>
   );
 }
+
 
 
 

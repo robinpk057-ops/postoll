@@ -40,7 +40,7 @@ export async function GET(req: NextRequest) {
 
   const { data: slots, error } = await supabase
     .from("workflow_schedule_slots")
-    .select("id, workflow_id, user_id, day_of_week, post_time, enabled")
+    .select("id, workflow_id, user_id, day_of_week, post_time, content_type, enabled")
     .eq("enabled", true);
 
   if (error) {
@@ -80,6 +80,7 @@ export async function GET(req: NextRequest) {
         workflowId: slot.workflow_id,
         runDate,
         scheduledForLeadMinutes: PRE_GEN_LEAD_MINUTES,
+        contentType: slot.content_type || undefined,
       }),
     });
 
@@ -101,3 +102,4 @@ export async function GET(req: NextRequest) {
     triggeredSlotIds: triggered,
   });
 }
+

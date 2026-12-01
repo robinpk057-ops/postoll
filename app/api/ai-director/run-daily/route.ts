@@ -599,7 +599,19 @@ export async function POST(req: NextRequest) {
 
     const settings: WorkflowDirectorSettings = {
       id: workflow.id,
-      content_format: workflow.content_format || "image",
+      content_format: (() => {
+        const wfFmt = String(workflow.content_format || "").toLowerCase();
+        const reqFmt = String(
+          (body as Record<string, unknown>)?.contentFormat ||
+            (body as Record<string, unknown>)?.contentType ||
+            ""
+        ).toLowerCase();
+        if (wfFmt === "video" || wfFmt === "reel") return "video";
+        if (wfFmt === "image") return "image";
+        if (wfFmt === "carousel") return "carousel";
+        if (reqFmt === "image") return "image";
+        return "video";
+      })(),
       visual_style: workflow.visual_style || "brand",
       audio_mode: workflow.audio_mode || "voiceover_music",
       aspect_ratio: workflow.aspect_ratio || "4:5",
@@ -779,7 +791,10 @@ export async function POST(req: NextRequest) {
       .from("generation_jobs")
       .update({
         status: "completed",
-        storyboard_json: storyboard,
+        storyboard_json: {
+          ...storyboard,
+          content_format: settings.content_format,
+        },
         output_post_id: outputPostId,
         updated_at: new Date().toISOString(),
       })
@@ -829,5 +844,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }
+
 
 
