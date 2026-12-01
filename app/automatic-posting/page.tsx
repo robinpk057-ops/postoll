@@ -26,9 +26,9 @@ type UploadedPhotoItem = {
 type ConnectedAccount = {
   id: string;
   platform: string;
-  account_handle: string;
-  display_name: string | null;
-  is_active: boolean;
+  account_name: string | null;
+  account_id: string | null;
+  connected?: boolean;
 };
 
 type ClipScene = {
@@ -196,11 +196,17 @@ export default function AutomaticPostingPage() {
         fetch("/api/billing/me", { cache: "no-store" })
           .then((r) => (r.ok ? r.json() : null))
           .catch(() => null),
-        supabase
-          .from("connected_accounts")
-          .select("id, platform, account_handle, display_name, is_active")
-          .eq("user_id", user.id)
-          .eq("is_active", true),
+        fetch("/api/accounts", { cache: "no-store" })
+          .then(async (r) => {
+            if (!r.ok) return { accounts: [] };
+            const json = await r.json();
+            return {
+              accounts: Array.isArray(json?.accounts)
+                ? json.accounts.filter((a: { connected?: boolean }) => a.connected !== false)
+                : [],
+            };
+          })
+          .catch(() => ({ accounts: [] })),
         supabase
           .from("generation_jobs")
           .select(
@@ -215,8 +221,8 @@ export default function AutomaticPostingPage() {
         setCreditBalance((billingRes as { credits: number }).credits);
       }
 
-      const accts = Array.isArray(accountsRes.data)
-        ? (accountsRes.data as ConnectedAccount[])
+      const accts = Array.isArray((accountsRes as { accounts?: unknown }).accounts)
+        ? ((accountsRes as { accounts: ConnectedAccount[] }).accounts)
         : [];
       setConnectedAccounts(accts);
       setSelectedAccountIds((prev) =>
@@ -1203,7 +1209,7 @@ export default function AutomaticPostingPage() {
                                 : "border-white/20 bg-[#111111] text-neutral-300 hover:border-white/40"
                             }`}
                           >
-                            {acct.platform}: {acct.display_name || acct.account_handle}
+                            {acct.platform}: {acct.account_name || acct.account_id || "Connected"}
                           </button>
                         );
                       })}
