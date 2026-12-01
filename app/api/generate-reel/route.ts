@@ -9,8 +9,18 @@ type SimplifiedScene = {
   duration?: string;
 };
 
+type MicroBeat = {
+  timeWindowMs?: string;
+  actionAndMovement?: string;
+  cameraAngleAndMotion?: string;
+  expressionAndBodyLanguage?: string;
+  dialogueAndBackgroundVoice?: string;
+  backgroundToneAndSfx?: string;
+};
+
 type DetailedScene = {
   scene?: number;
+  sceneNumber?: number;
   scenePurpose?: string;
   storyBeat?: string;
   description?: string;
@@ -21,15 +31,22 @@ type DetailedScene = {
   cameraMovement?: string;
   composition?: string;
   environment?: string;
+  environmentAndPropLayout?: string;
   characters?: unknown;
+  characterAndProductSpec?: string;
+  continuationFromPreviousScene?: string;
+  microBeats?: MicroBeat[];
   characterAction?: string;
   importantObjects?: unknown;
   lighting?: string;
   mood?: string;
   audio?: string;
+  voiceAndDialogueStatus?: "ON" | "OFF" | string;
   musicMoment?: string;
   soundEffects?: unknown;
   dialogue?: string;
+  narrationOrOverlayText?: string;
+  motionOrCameraNote?: string;
   continuityFromPrevious?: string;
   continuityToNext?: string;
   startState?: string;
@@ -38,35 +55,6 @@ type DetailedScene = {
   visualPriority?: string;
   generationPrompt?: string;
   negativePrompt?: string;
-  [key: string]: unknown;
-};
-
-type CharacterBibleItem = Record<string, unknown>;
-type ObjectBibleItem = Record<string, unknown>;
-
-type EnvironmentBible = {
-  primaryEnvironment?: string;
-  stableElements?: unknown[];
-  variableElements?: unknown[];
-  intentionalChanges?: unknown[];
-  [key: string]: unknown;
-};
-
-type CinematographyBible = Record<string, unknown>;
-type AudioBible = Record<string, unknown>;
-
-type ContinuityRules = {
-  character?: unknown[];
-  environment?: unknown[];
-  objects?: unknown[];
-  lighting?: unknown[];
-  time?: unknown[];
-  camera?: unknown[];
-  action?: unknown[];
-  emotion?: unknown[];
-  audio?: unknown[];
-  color?: unknown[];
-  allowedChanges?: unknown[];
   [key: string]: unknown;
 };
 
@@ -83,13 +71,17 @@ type ReelProduction = {
   middle?: string;
   ending?: string;
   finalPayoff?: string;
-  characterBible?: CharacterBibleItem[];
-  environmentBible?: EnvironmentBible;
-  objectBible?: ObjectBibleItem[];
-  cinematographyBible?: CinematographyBible;
-  audioBible?: AudioBible;
-  continuityRules?: ContinuityRules;
-  referenceAssets?: unknown[];
+  characterAndVisualAnchor?: string;
+  environmentAndPropsMaster?: string;
+  voiceAndDialogueToggleState?: "ENABLED" | "DISABLED" | string;
+  voiceoverScript?: string;
+  characterBible?: unknown[];
+  environmentBible?: Record<string, unknown>;
+  objectBible?: unknown[];
+  cinematographyBible?: Record<string, unknown>;
+  audioBible?: Record<string, unknown>;
+  continuityRules?: Record<string, unknown>;
+  referenceAssets?: Array<{ url?: string; kind?: string; label?: string; lockAcrossRuns?: boolean }>;
   scenes?: DetailedScene[];
 };
 
@@ -120,8 +112,13 @@ type GenerateReelRequest = {
   scene?: SimplifiedScene;
   reelDuration?: "15" | "30";
   aspectRatio?: SupportedAspectRatio;
-  hasReferenceImage?: boolean; referenceImageUrl?: string | null;
+  hasReferenceImage?: boolean;
+  referenceImageUrl?: string | null;
+  previousFrameUrl?: string | null;
+  voiceAndDialogueEnabled?: boolean;
 };
+
+const DEFAULT_VIDEO_MODEL = "bytedance/seedance-2.0-mini";
 
 function getOpenRouterApiKey(): string {
   const apiKey = process.env.OPENROUTER_API_KEY;
@@ -133,14 +130,18 @@ function getOpenRouterApiKey(): string {
   return apiKey;
 }
 
+function sanitizePromptText(input: string): string {
+  return input
+    .replace(/\b(pixar|disney|dreamworks|ghibli|illumination|nickelodeon|cartoon network|sora)\b/gi, "stylized")
+    .trim();
+}
+
 function prettyJson(value: unknown): string {
-  if (value === undefined || value === null) {
-    return "";
-  }
+  if (value === undefined || value === null) return "";
   try {
-    return JSON.stringify(value, null, 2);
+    return sanitizePromptText(JSON.stringify(value, null, 2));
   } catch {
-    return String(value);
+    return sanitizePromptText(String(value));
   }
 }
 
@@ -149,40 +150,17 @@ function findDetailedScene(
   requestedScene: SimplifiedScene
 ): DetailedScene {
   const detailedScenes = plan.reelProduction?.scenes ?? [];
+  const targetNum = Number(requestedScene.scene);
   const match = detailedScenes.find(
-    (scene) => Number(scene.scene) === Number(requestedScene.scene)
+    (scene) => Number(scene.scene ?? scene.sceneNumber) === targetNum
   );
   if (match) return match;
 
   return {
-    scene: requestedScene.scene,
+    scene: targetNum,
     description: requestedScene.description ?? "",
     duration: requestedScene.duration ?? "8 seconds",
-    scenePurpose: "",
-    storyBeat: "",
-    generationUnit: requestedScene.scene,
-    shotType: "",
-    camera: "",
-    cameraMovement: "",
-    composition: "",
-    environment: "",
-    characters: [],
-    characterAction: "",
-    importantObjects: [],
-    lighting: "",
-    mood: "",
-    audio: "",
-    musicMoment: "",
-    soundEffects: [],
-    dialogue: "",
-    continuityFromPrevious: "",
-    continuityToNext: "",
-    startState: "",
-    endState: "",
-    transition: "",
-    visualPriority: "",
     generationPrompt: requestedScene.description ?? "",
-    negativePrompt: "",
   };
 }
 
@@ -191,98 +169,155 @@ function findPreviousScene(
   sceneNumber: number
 ): DetailedScene | null {
   const scenes = plan.reelProduction?.scenes ?? [];
-  return scenes.find((scene) => Number(scene.scene) === sceneNumber - 1) ?? null;
+  return (
+    scenes.find((scene) => Number(scene.scene ?? scene.sceneNumber) === sceneNumber - 1) ??
+    null
+  );
 }
 
-function findNextScene(
-  plan: GenerateReelRequest["plan"],
-  sceneNumber: number
-): DetailedScene | null {
-  const scenes = plan.reelProduction?.scenes ?? [];
-  return scenes.find((scene) => Number(scene.scene) === sceneNumber + 1) ?? null;
+function formatMicroBeats(beats?: MicroBeat[]): string {
+  if (!Array.isArray(beats) || beats.length === 0) {
+    return "0ms-2000ms: Establish shot & initial motion; 2000ms-5000ms: Core subject/prop action; 5000ms-8000ms: Expressive beat & transition readiness.";
+  }
+  return beats
+    .map((b, idx) =>
+      [
+        `Beat ${idx + 1} [${b.timeWindowMs || "0ms-8000ms"}]:`,
+        `  - Action & Movement: ${b.actionAndMovement || ""}`,
+        `  - Camera Angle & Motion: ${b.cameraAngleAndMotion || ""}`,
+        `  - Expression & Pose: ${b.expressionAndBodyLanguage || ""}`,
+        `  - Voice & Dialogue: ${b.dialogueAndBackgroundVoice || ""}`,
+        `  - Background Tone & SFX: ${b.backgroundToneAndSfx || ""}`,
+      ].join("\n")
+    )
+    .join("\n");
 }
 
-function buildScenePrompt(
-  plan: GenerateReelRequest["plan"],
-  scene: DetailedScene,
-  previousScene: DetailedScene | null,
-  nextScene: DetailedScene | null,
-  reelDuration: "15" | "30",
-  aspectRatio: SupportedAspectRatio,
-  hasReferenceImage: boolean
-): string {
+function buildScenePrompt(params: {
+  plan: GenerateReelRequest["plan"];
+  scene: DetailedScene;
+  previousScene: DetailedScene | null;
+  reelDuration: "15" | "30";
+  aspectRatio: SupportedAspectRatio;
+  hasReferenceImage: boolean;
+  hasPreviousFrame: boolean;
+  voiceEnabled: boolean;
+}): string {
+  const {
+    plan,
+    scene,
+    previousScene,
+    reelDuration,
+    aspectRatio,
+    hasReferenceImage,
+    hasPreviousFrame,
+    voiceEnabled,
+  } = params;
+
   const production = plan.reelProduction;
   const visual = plan.visualStrategy;
-  const sceneNumber = Number(scene.scene ?? 1);
+  const sceneNumber = Number(scene.scene ?? scene.sceneNumber ?? 1);
 
-  return `
-POSTOLL â€” PROFESSIONAL AI VIDEO PRODUCTION PROMPT
+  const rawPrompt = `
+POSTOLL - DETAILED CONTINUITY-LOCKED VIDEO GENERATION PROMPT
 
-Generate ONE cinematic video generation unit belonging to a larger
-${reelDuration}-second social-media film.
-
+Generate ONE ~8-second clip belonging to a ${reelDuration}-second film.
 Aspect ratio: ${aspectRatio}.
-Target generation duration: approximately 8 seconds.
-Reference image attached: ${hasReferenceImage ? "Yes" : "No"}.
+Chained from previous clip last frame: ${hasPreviousFrame ? "YES - continue directly from the exact starting frame and spatial state" : "NO - opening scene"}.
+User character/product reference image attached: ${hasReferenceImage ? "YES - match exact subject/product identity" : "NO"}.
+Background voice & dialogues toggle: ${voiceEnabled ? "ON" : "OFF"}.
 
-==================================================
-ORIGINAL USER REQUEST
-==================================================
-${plan.originalRequest ?? ""}
-
-==================================================
-TITLE & CONCEPT
-==================================================
+[USER IDEA & CREATIVE GOAL]
+Original request: ${plan.originalRequest ?? ""}
 Title: ${plan.title ?? ""}
 Concept: ${plan.concept ?? ""}
 Creative intent: ${plan.creativeIntent ?? ""}
+Visual style: ${visual?.visualStyle ?? (production?.cinematographyBible ? prettyJson(production?.cinematographyBible) : "Rich detailed visual style")}
 
-==================================================
-STORY ARC
-==================================================
-Hook: ${production?.hook ?? ""}
-Story premise: ${production?.storyPremise ?? ""}
-Emotional progression: ${production?.emotionalProgression ?? ""}
-Beginning: ${production?.beginning ?? ""}
-Middle: ${production?.middle ?? ""}
-Ending: ${production?.ending ?? ""}
-Final payoff: ${production?.finalPayoff ?? ""}
+[MASTER CHARACTER & PRODUCT SPECIFICATION]
+${scene.characterAndProductSpec || production?.characterAndVisualAnchor || prettyJson(production?.characterBible ?? [])}
 
-==================================================
-CONTINUITY & VISUAL DIRECTION
-==================================================
-Characters: ${prettyJson(production?.characterBible ?? [])}
-Environment: ${prettyJson(production?.environmentBible ?? {})}
-Cinematography: ${prettyJson(production?.cinematographyBible ?? {})}
-Audio: ${prettyJson(production?.audioBible ?? {})}
-Visual strategy: ${prettyJson(visual ?? {})}
+[ENVIRONMENT, PROPS, COLORS & SPATIAL POSITIONS]
+${scene.environmentAndPropLayout || production?.environmentAndPropsMaster || prettyJson(production?.environmentBible ?? {})}
 
-==================================================
-SCENE ${sceneNumber} DETAILS
-==================================================
-Description: ${scene.description ?? ""}
-Duration: ${scene.duration ?? "8 seconds"}
-Camera: ${scene.camera ?? ""}
-Camera movement: ${scene.cameraMovement ?? ""}
-Lighting: ${scene.lighting ?? ""}
-Mood: ${scene.mood ?? ""}
-Start state: ${scene.startState ?? ""}
-End state: ${scene.endState ?? ""}
-Previous scene: ${previousScene ? prettyJson(previousScene) : "First scene"}
-Next scene: ${nextScene ? prettyJson(nextScene) : "Final scene"}
-Generation prompt: ${scene.generationPrompt ?? ""}
-Negative prompt: ${scene.negativePrompt ?? ""}
-`.trim();
+[CONTINUATION FROM PREVIOUS SCENE]
+${
+  sceneNumber > 1
+    ? scene.continuationFromPreviousScene ||
+      scene.continuityFromPrevious ||
+      scene.startState ||
+      (previousScene ? `Continue seamlessly from Scene ${sceneNumber - 1}: ${prettyJson(previousScene)}` : "Continue directly from prior clip.")
+    : "Scene 1 (Starting scene): Establish exact subject appearance, proportions, colors, environment, and prop positions cleanly."
 }
 
-async function createVideoJob(
-  apiKey: string,
-  prompt: string,
-  aspectRatio: SupportedAspectRatio,
-  referenceImageUrl?: string | null
-): Promise<string> {
-  const model =
-    process.env.OPENROUTER_VIDEO_MODEL || "bytedance-seed/seedance-2.0-mini";
+[MILLISECOND / MICRO-BEAT TIMELINE (0ms -> 8000ms)]
+${formatMicroBeats(scene.microBeats)}
+
+[SCENE SUMMARY, CAMERA & AUDIO]
+Scene ${sceneNumber} description: ${scene.description || scene.generationPrompt || ""}
+Camera & movement: ${scene.camera || ""} | ${scene.cameraMovement || scene.motionOrCameraNote || ""}
+Lighting & mood: ${scene.lighting || visual?.lighting || ""} | ${scene.mood || visual?.mood || ""}
+Voice & dialogue instruction: ${
+    voiceEnabled
+      ? `ON - ${scene.dialogue || scene.narrationOrOverlayText || production?.voiceoverScript || "Natural spoken dialogue/voiceover matching beat timing."}`
+      : "OFF - Toggle is OFF: do not invent spoken dialogue or voiceover; keep audio strictly aligned with visual action and ambient/music tone."
+  }
+Negative constraints: ${scene.negativePrompt || "No subject species swap, no sudden prop teleportation without camera cut, no jarring jumps."}
+`.trim();
+
+  return sanitizePromptText(rawPrompt);
+}
+
+async function createVideoJob(params: {
+  apiKey: string;
+  prompt: string;
+  aspectRatio: SupportedAspectRatio;
+  previousFrameUrl?: string | null;
+  referenceImageUrl?: string | null;
+  generateAudio: boolean;
+}): Promise<string> {
+  const {
+    apiKey,
+    prompt,
+    aspectRatio,
+    previousFrameUrl,
+    referenceImageUrl,
+    generateAudio,
+  } = params;
+
+  const model = process.env.OPENROUTER_VIDEO_MODEL || DEFAULT_VIDEO_MODEL;
+
+  const payload: Record<string, unknown> = {
+    model,
+    prompt,
+    duration: 8,
+    aspect_ratio: aspectRatio,
+    generate_audio: generateAudio,
+  };
+
+  if (previousFrameUrl) {
+    payload.frame_images = [
+      {
+        url: previousFrameUrl,
+        frame_type: "first_frame",
+      },
+    ];
+    if (referenceImageUrl) {
+      payload.input_references = [
+        {
+          type: "image_url",
+          image_url: { url: referenceImageUrl },
+        },
+      ];
+    }
+  } else if (referenceImageUrl) {
+    payload.input_references = [
+      {
+        type: "image_url",
+        image_url: { url: referenceImageUrl },
+      },
+    ];
+  }
 
   const response = await fetch("https://openrouter.ai/api/v1/videos", {
     method: "POST",
@@ -292,13 +327,7 @@ async function createVideoJob(
       "HTTP-Referer": process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3001",
       "X-Title": "Postoll",
     },
-    body: JSON.stringify({
-      model,
-      prompt,
-      duration: 8,
-      aspect_ratio: aspectRatio,
-      ...(referenceImageUrl ? { frame_images: [{ url: referenceImageUrl, frame_type: "first_frame" }] } : {}),
-    }),
+    body: JSON.stringify(payload),
   });
 
   const rawText = await response.text();
@@ -407,6 +436,12 @@ async function waitForVideoJob(
 }
 
 function extractVideoUrl(result: JsonObject): string | null {
+  if (Array.isArray(result.urls)) {
+    for (const item of result.urls) {
+      if (typeof item === "string" && item.length > 0) return item;
+    }
+  }
+
   const directCandidates: unknown[] = [
     result.video_url,
     result.url,
@@ -414,7 +449,7 @@ function extractVideoUrl(result: JsonObject): string | null {
     result.output,
   ];
   for (const candidate of directCandidates) {
-    if (typeof candidate === "string") return candidate;
+    if (typeof candidate === "string" && candidate.length > 0) return candidate;
   }
 
   const video =
@@ -423,18 +458,18 @@ function extractVideoUrl(result: JsonObject): string | null {
       : null;
   if (video) {
     for (const candidate of [video.url, video.video_url, video.download_url]) {
-      if (typeof candidate === "string") return candidate;
+      if (typeof candidate === "string" && candidate.length > 0) return candidate;
     }
   }
 
   const output = Array.isArray(result.output) ? result.output : null;
   if (output) {
     for (const item of output) {
-      if (typeof item === "string") return item;
+      if (typeof item === "string" && item.length > 0) return item;
       if (typeof item === "object" && item !== null) {
         const obj = item as Record<string, unknown>;
         for (const candidate of [obj.url, obj.video_url, obj.download_url]) {
-          if (typeof candidate === "string") return candidate;
+          if (typeof candidate === "string" && candidate.length > 0) return candidate;
         }
       }
     }
@@ -446,10 +481,21 @@ function extractVideoUrl(result: JsonObject): string | null {
 export async function POST(request: NextRequest) {
   const { requireAuthenticatedUser } = await import("@/lib/api-guard");
   const { checkAndDeductCredits } = await import("@/lib/billing/credits");
-  const auth = await requireAuthenticatedUser(request, { routeName: "generate-reel", maxRequests: 20, windowMs: 60_000 });
+  const auth = await requireAuthenticatedUser(request, {
+    routeName: "generate-reel",
+    maxRequests: 20,
+    windowMs: 60_000,
+  });
   if (!auth.ok) return auth.response;
-  const creditRes = await checkAndDeductCredits({ userId: auth.user.id, cost: 2, endpoint: "/api/generate-reel", provider: "openrouter_video" });
+
+  const creditRes = await checkAndDeductCredits({
+    userId: auth.user.id,
+    cost: 2,
+    endpoint: "/api/generate-reel",
+    provider: "openrouter_video",
+  });
   if (!creditRes.ok) return creditRes.response;
+
   try {
     const body = (await request.json()) as GenerateReelRequest;
 
@@ -473,7 +519,6 @@ export async function POST(request: NextRequest) {
       body.aspectRatio && ["1:1", "9:16", "16:9", "4:5"].includes(body.aspectRatio)
         ? body.aspectRatio
         : "9:16";
-    const hasReferenceImage = Boolean(body.hasReferenceImage);
 
     const sceneNumber = Number(body.scene.scene);
     if (!Number.isFinite(sceneNumber)) {
@@ -485,20 +530,47 @@ export async function POST(request: NextRequest) {
 
     const detailedScene = findDetailedScene(body.plan, body.scene);
     const previousScene = findPreviousScene(body.plan, sceneNumber);
-    const nextScene = findNextScene(body.plan, sceneNumber);
 
-    const prompt = buildScenePrompt(
-      body.plan,
-      detailedScene,
+    const voiceEnabled =
+      typeof body.voiceAndDialogueEnabled === "boolean"
+        ? body.voiceAndDialogueEnabled
+        : body.plan.reelProduction?.voiceAndDialogueToggleState !== "DISABLED" &&
+          detailedScene.voiceAndDialogueStatus !== "OFF";
+
+    const referenceImageUrl =
+      body.referenceImageUrl ||
+      body.plan.reelProduction?.referenceAssets?.find(
+        (a) => a.lockAcrossRuns && a.kind !== "style_example" && typeof a.url === "string"
+      )?.url ||
+      null;
+
+    const hasReferenceImage = Boolean(body.hasReferenceImage || referenceImageUrl);
+    const previousFrameUrl =
+      typeof body.previousFrameUrl === "string" && body.previousFrameUrl.length > 0
+        ? body.previousFrameUrl
+        : null;
+
+    const prompt = buildScenePrompt({
+      plan: body.plan,
+      scene: detailedScene,
       previousScene,
-      nextScene,
       reelDuration,
       aspectRatio,
-      hasReferenceImage
-    );
+      hasReferenceImage,
+      hasPreviousFrame: Boolean(previousFrameUrl),
+      voiceEnabled,
+    });
 
     const apiKey = getOpenRouterApiKey();
-    const jobId = await createVideoJob(apiKey, prompt, aspectRatio, body.referenceImageUrl || null);
+    const jobId = await createVideoJob({
+      apiKey,
+      prompt,
+      aspectRatio,
+      previousFrameUrl,
+      referenceImageUrl,
+      generateAudio: voiceEnabled,
+    });
+
     const result = await waitForVideoJob(apiKey, jobId);
     const videoUrl = extractVideoUrl(result);
 
@@ -511,8 +583,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({
       success: true,
       provider: "openrouter",
-      model:
-        process.env.OPENROUTER_VIDEO_MODEL || "bytedance-seed/seedance-2.0-mini",
+      model: process.env.OPENROUTER_VIDEO_MODEL || DEFAULT_VIDEO_MODEL,
       jobId,
       scene: sceneNumber,
       aspectRatio,
@@ -538,5 +609,4 @@ export async function POST(request: NextRequest) {
     );
   }
 }
-
 

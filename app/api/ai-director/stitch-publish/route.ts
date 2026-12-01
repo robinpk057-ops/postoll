@@ -1,8 +1,150 @@
-import { NextRequest, NextResponse } from "next/server";
+﻿import { NextRequest, NextResponse } from "next/server";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+import ffmpegPath from "ffmpeg-static";
 import { createClient } from "@/lib/supabase/server";
 import { validateSafetyText } from "@/lib/safety-guardrail";
 
+const STORAGE_BUCKET = process.env.SUPABASE_MEDIA_BUCKET || "reels";
+const SPEED_FACTOR = 1.08;
+
+function getFfmpegBinary(): string {
+  if (!ffmpegPath || typeof ffmpegPath !== "string") {
+    throw new Error("ffmpeg-static binary is not available.");
+  }
+  return ffmpegPath;
+}
+
+async function uploadBufferToStorage(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  objectPath: string,
+  buffer: Buffer,
+  contentType: string
+): Promise<string> {
+  const { error } = await supabase.storage
+    .from(STORAGE_BUCKET)
+    .upload(objectPath, buffer, {
+      contentType,
+      upsert: true,
+    });
+
+  if (error) {
+    throw new Error(`Storage upload failed (${objectPath}): ${error.message}`);
+  }
+
+  const { data } = supabase.storage.from(STORAGE_BUCKET).getPublicUrl(objectPath);
+  return data.publicUrl;
+}
+
+function extractLastFramePng(ffmpegBin: string, videoFile: string, outPng: string): void {
+  execFileSync(
+    ffmpegBin,
+    ["-y", "-sseof", "-0.1", "-i", videoFile, "-frames:v", "1", "-q:v", "2", outPng],
+    { stdio: "pipe" }
+  );
+}
+
+function hasAudioStream(ffmpegBin: string, videoFile: string): boolean {
+  try {
+    execFileSync(
+      ffmpegBin,
+      ["-i", videoFile, "-map", "0:a:0", "-f", "null", "-"],
+      { stdio: "pipe" }
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function stitchAndSpeedTuneClips(params: {
+  ffmpegBin: string;
+  clipPaths: string[];
+  targetSeconds: 15 | 30;
+  workDir: string;
+}): string {
+  const { ffmpegBin, clipPaths, targetSeconds, workDir } = params;
+  const concatListPath = path.join(workDir, "concat.txt");
+  const rawMergedPath = path.join(workDir, "merged_raw.mp4");
+  const finalOutPath = path.join(workDir, "final_reel.mp4");
+
+  const listContent = clipPaths
+    .map((p) => `file '${p.replace(/\\/g, "/")}'`)
+    .join("\n");
+  fs.writeFileSync(concatListPath, listContent, "utf8");
+
+  execFileSync(
+    ffmpegBin,
+    [
+      "-y",
+      "-f",
+      "concat",
+      "-safe",
+      "0",
+      "-i",
+      concatListPath,
+      "-c:v",
+      "libx264",
+      "-preset",
+      "fast",
+      "-crf",
+      "20",
+      "-pix_fmt",
+      "yuv420p",
+      rawMergedPath,
+    ],
+    { stdio: "pipe" }
+  );
+
+  const audioPresent = hasAudioStream(ffmpegBin, rawMergedPath);
+  const videoFilter = `setpts=PTS/${SPEED_FACTOR}`;
+  const args = ["-y", "-i", rawMergedPath];
+
+  if (audioPresent) {
+    args.push(
+      "-vf",
+      videoFilter,
+      "-af",
+      `atempo=${SPEED_FACTOR}`,
+      "-t",
+      String(targetSeconds),
+      "-c:v",
+      "libx264",
+      "-preset",
+      "fast",
+      "-crf",
+      "20",
+      "-c:a",
+      "aac",
+      "-b:a",
+      "128k",
+      finalOutPath
+    );
+  } else {
+    args.push(
+      "-vf",
+      videoFilter,
+      "-an",
+      "-t",
+      String(targetSeconds),
+      "-c:v",
+      "libx264",
+      "-preset",
+      "fast",
+      "-crf",
+      "20",
+      finalOutPath
+    );
+  }
+
+  execFileSync(ffmpegBin, args, { stdio: "pipe" });
+  return finalOutPath;
+}
+
 export async function POST(req: NextRequest) {
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "postoll-stitch-"));
   try {
     const supabase = await createClient();
     const {
@@ -35,19 +177,140 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Generation job not found" }, { status: 404 });
     }
 
-    const scenes = Array.isArray(job.storyboard_json?.scenes) ? job.storyboard_json.scenes : [];
-    const combinedScript = scenes
-      .map((s: { narration?: string; narrationOrOverlayText?: string; visualPrompt?: string }, i: number) =>
-        `Clip ${i + 1}: ${s.narration || s.narrationOrOverlayText || ""} (${s.visualPrompt || ""})`
+    const storyboard = job.storyboard_json || {};
+    const scenes = Array.isArray(storyboard.scenes) ? storyboard.scenes : [];
+    const targetSeconds: 15 | 30 =
+      Number(job.duration_seconds || storyboard.duration_seconds) === 30 ? 30 : 15;
+    const desiredClips = targetSeconds === 30 ? 4 : 2;
+    const activeScenes =
+      scenes.length > 0
+        ? scenes.slice(0, desiredClips)
+        : Array.from({ length: desiredClips }, (_, idx) => ({
+            sceneNumber: idx + 1,
+            visualPrompt: storyboard.hook || storyboard.angleSummary || "Continue scene smoothly",
+            narrationOrOverlayText: storyboard.voiceoverScript || "",
+          }));
+
+    const combinedScript = activeScenes
+      .map(
+        (
+          s: { narration?: string; narrationOrOverlayText?: string; visualPrompt?: string },
+          i: number
+        ) =>
+          `Clip ${i + 1}: ${s.narration || s.narrationOrOverlayText || ""} (${s.visualPrompt || ""})`
       )
       .join("\n");
 
     const safety = validateSafetyText(
-      `${job.storyboard_json?.caption || ""}\n${combinedScript}`
+      `${storyboard.caption || ""}\n${combinedScript}`
     );
     if (!safety.allowed) {
       return NextResponse.json({ error: safety.reason }, { status: 400 });
     }
+
+    const ffmpegBin = getFfmpegBinary();
+    const clipPaths: string[] = [];
+    const stitchedClips: Array<Record<string, unknown>> = [];
+    let previousFrameUrl: string | null = null;
+
+    const origin = req.nextUrl.origin;
+    const cookieHeader = req.headers.get("cookie") || "";
+
+    for (let idx = 0; idx < activeScenes.length; idx++) {
+      const sc = activeScenes[idx] as Record<string, unknown>;
+      const sceneNum = Number(sc.sceneNumber) || idx + 1;
+      let clipUrl = typeof sc.videoUrl === "string" && sc.videoUrl.startsWith("http")
+        ? sc.videoUrl
+        : null;
+
+      if (!clipUrl) {
+        const genRes = await fetch(`${origin}/api/generate-reel`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(cookieHeader ? { cookie: cookieHeader } : {}),
+          },
+          body: JSON.stringify({
+            plan: {
+              originalRequest: job.prompt || storyboard.angleSummary || "",
+              title: storyboard.hook || "Postoll Reel",
+              concept: storyboard.angleSummary || "",
+              reelProduction: {
+                ...storyboard,
+                scenes: activeScenes,
+              },
+            },
+            scene: {
+              scene: sceneNum,
+              description: String(sc.visualPrompt || sc.description || ""),
+              duration: "8 seconds",
+            },
+            reelDuration: String(targetSeconds) as "15" | "30",
+            aspectRatio: job.aspect_ratio || "9:16",
+            hasReferenceImage: Boolean(storyboard.characterAndVisualAnchor),
+            previousFrameUrl,
+            voiceAndDialogueEnabled: storyboard.voiceAndDialogueToggleState !== "DISABLED",
+          }),
+        });
+
+        const genJson = await genRes.json();
+        if (!genRes.ok || !genJson?.video?.url) {
+          throw new Error(genJson?.error || `Failed to generate scene ${sceneNum}.`);
+        }
+        clipUrl = String(genJson.video.url);
+      }
+
+      const clipFile = path.join(workDir, `clip-${sceneNum}.mp4`);
+      const clipDownload = await fetch(clipUrl);
+      if (!clipDownload.ok) {
+        throw new Error(`Failed to download clip ${sceneNum} from ${clipUrl}`);
+      }
+      const clipBuffer = Buffer.from(await clipDownload.arrayBuffer());
+      fs.writeFileSync(clipFile, clipBuffer);
+      clipPaths.push(clipFile);
+
+      const storedClipUrl = await uploadBufferToStorage(
+        supabase,
+        `${user.id}/${jobId}/clip-${sceneNum}.mp4`,
+        clipBuffer,
+        "video/mp4"
+      );
+
+      const lastFrameFile = path.join(workDir, `clip-${sceneNum}-last.png`);
+      extractLastFramePng(ffmpegBin, clipFile, lastFrameFile);
+      const frameBuffer = fs.readFileSync(lastFrameFile);
+      previousFrameUrl = await uploadBufferToStorage(
+        supabase,
+        `${user.id}/${jobId}/frame-${sceneNum}-end.png`,
+        frameBuffer,
+        "image/png"
+      );
+
+      stitchedClips.push({
+        clipIndex: idx,
+        sceneNumber: sceneNum,
+        durationSeconds: 8,
+        visualPrompt: String(sc.visualPrompt || sc.description || ""),
+        narration: String(sc.narration || sc.narrationOrOverlayText || ""),
+        mediaUrl: storedClipUrl,
+        lastFrameUrl: previousFrameUrl,
+        combinedOrder: idx + 1,
+      });
+    }
+
+    const finalLocalPath = stitchAndSpeedTuneClips({
+      ffmpegBin,
+      clipPaths,
+      targetSeconds,
+      workDir,
+    });
+    const finalBuffer = fs.readFileSync(finalLocalPath);
+    const finalVideoUrl = await uploadBufferToStorage(
+      supabase,
+      `${user.id}/${jobId}/final-${targetSeconds}s.mp4`,
+      finalBuffer,
+      "video/mp4"
+    );
 
     const accountIdsToUse =
       selectedAccountIds.length > 0
@@ -56,26 +319,14 @@ export async function POST(req: NextRequest) {
         ? job.target_account_ids
         : [];
 
-    const stitchedClips = scenes.map((s: Record<string, unknown>, idx: number) => ({
-      clipIndex: idx,
-      sceneNumber: idx + 1,
-      durationSeconds: Number(s.durationSeconds) || 10,
-      visualPrompt: String(s.visualPrompt || ""),
-      narration: String(s.narration || s.narrationOrOverlayText || ""),
-      mediaUrl: typeof s.videoUrl === "string" ? s.videoUrl : typeof s.imageUrl === "string" ? s.imageUrl : null,
-      combinedOrder: idx + 1,
-    }));
-
-    const hasRealMedia =
-      typeof job.final_video_url === "string" &&
-      (job.final_video_url.startsWith("http://") || job.final_video_url.startsWith("https://"));
-
+    const hasRealMedia = Boolean(finalVideoUrl && finalVideoUrl.startsWith("http"));
     const nextJobStatus = hasRealMedia ? "published" : "ready_for_review";
     const nextContentStatus = hasRealMedia ? "published" : "draft";
 
     const { data: updatedJob, error: updErr } = await supabase
       .from("generation_jobs")
       .update({
+        final_video_url: finalVideoUrl,
         approval_status: hasRealMedia ? "approved" : "pending_media",
         status: nextJobStatus,
         target_account_ids: accountIdsToUse,
@@ -94,6 +345,7 @@ export async function POST(req: NextRequest) {
       await supabase
         .from("content")
         .update({
+          image_url: finalVideoUrl,
           status: nextContentStatus,
           approval_status: hasRealMedia ? "approved" : "pending_review",
           target_account_ids: accountIdsToUse,
@@ -105,6 +357,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       ok: true,
       hasRealMedia,
+      finalVideoUrl,
+      speedFactor: SPEED_FACTOR,
+      targetSeconds,
       job: updatedJob,
       stitchedClipCount: stitchedClips.length,
       publishedAccountIds: accountIdsToUse,
@@ -112,5 +367,7 @@ export async function POST(req: NextRequest) {
   } catch (err) {
     const message = err instanceof Error ? err.message : "Failed to stitch and publish.";
     return NextResponse.json({ error: message }, { status: 500 });
+  } finally {
+    fs.rmSync(workDir, { recursive: true, force: true });
   }
 }
