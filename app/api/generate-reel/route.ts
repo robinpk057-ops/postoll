@@ -587,15 +587,27 @@ export async function POST(request: NextRequest) {
       result = await waitForVideoJob(apiKey, jobId);
     } catch (firstErr) {
       const firstMsg = firstErr instanceof Error ? firstErr.message : String(firstErr);
-      if (referenceImageUrl && /copyright/i.test(firstMsg)) {
-        const fallbackPrompt = sanitizePromptText(
-          `${prompt}\n\n[ORIGINAL CHARACTER DESIGN NOTE: Render an original, non-copyrighted stylized character matching the described colors, proportions, and accessories without copying any trademarked franchise.]`
+      if (/copyright/i.test(firstMsg)) {
+        const safeSubject = sanitizePromptText(
+          body.plan.originalRequest || body.plan.concept || body.plan.title || "original friendly cartoon animal character"
         );
+        const safeSceneDesc = sanitizePromptText(
+          detailedScene.description || detailedScene.generationPrompt || "playful animated adventure scene"
+        );
+        const fallbackPrompt = [
+          `Create an original ${reelDuration}-second animated short clip (${aspectRatio}) featuring an original, completely non-copyrighted character based on: ${safeSubject}.`,
+          `Scene ${sceneNumber} action: ${safeSceneDesc}.`,
+          `Style: vibrant 3D stylized animation, expressive movement, clean original character design with no masks, logos, belt letters, or trademarked superhero/cartoon traits.`,
+          voiceEnabled
+            ? `Dialogue/VO: ${sanitizePromptText(detailedScene.narrationOrOverlayText || detailedScene.dialogue || "")}`
+            : "Audio: ambient sound effects and upbeat background music only, no spoken dialogue.",
+        ].join("\n");
+
         jobId = await createVideoJob({
           apiKey,
           prompt: fallbackPrompt,
           aspectRatio,
-          previousFrameUrl,
+          previousFrameUrl: null,
           referenceImageUrl: null,
           generateAudio: voiceEnabled,
         });
