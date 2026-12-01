@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { useEffect, useState, type ChangeEvent } from "react";
 import Link from "next/link";
@@ -261,6 +261,15 @@ export default function AutomaticPostingPage() {
 
   const [selectedDays, setSelectedDays] = useState<number[]>([1, 2, 3, 4, 5]);
   const [postTime, setPostTime] = useState<string>("10:00");
+  const [outputLanguage, setOutputLanguage] = useState<string>("en");
+  const [targetMarket, setTargetMarket] = useState<string>("Global");
+  const [userTimezone, setUserTimezone] = useState<string>(() => {
+    try {
+      return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+    } catch {
+      return "UTC";
+    }
+  });
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>("9:16");
   const [durationSeconds, setDurationSeconds] = useState<number>(30);
   const [autoPublish, setAutoPublish] = useState<boolean>(true);
@@ -693,6 +702,10 @@ export default function AutomaticPostingPage() {
             audio_mode: soundDialogueMode === "dialogue_and_sound" ? "voiceover_music" : soundDialogueMode === "sound_only" ? "music_only" : "mute",
             aspect_ratio: aspectRatio,
             duration_seconds: safeDuration,
+            voice_config: {
+              language: outputLanguage || "en",
+              preset: soundDialogueMode === "dialogue_and_sound" ? "energetic_creator" : "warm_clear",
+            },
             auto_publish: autoPublish,
             detailed_brief: {
               goal: `${categoryLabel} automated short-form video workflow`,
@@ -702,6 +715,8 @@ export default function AutomaticPostingPage() {
                   audienceAndTone.trim(),
                   creativeNotes.trim() ? `Creative notes: ${creativeNotes.trim()}` : "",
                   photoUsageRule.trim() ? `Image rule: ${photoUsageRule.trim()}` : "",
+                  targetMarket.trim() ? `Target market: ${targetMarket.trim()}` : "",
+                  userTimezone.trim() ? `Timezone: ${userTimezone.trim()}` : "",
                 ]
                   .filter(Boolean)
                   .join(" | ") || categoryLabel,
@@ -709,6 +724,8 @@ export default function AutomaticPostingPage() {
                 hookAndCta.trim() ||
                 "Clear opening hook within the first 2 seconds and a direct call to action",
               avoidRules: "",
+              targetMarket: targetMarket.trim() || "Global",
+              timezone: userTimezone.trim() || "UTC",
               storyArcNotes: [
                 scriptOutline.trim(),
                 referenceLinks.length > 0
@@ -768,7 +785,7 @@ export default function AutomaticPostingPage() {
           const runRes = await fetch("/api/ai-director/run-daily", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ workflowId, runDate: today, soundDialogueMode }),
+            body: JSON.stringify({ workflowId, runDate: today, soundDialogueMode, language: outputLanguage, timezone: userTimezone }),
           });
           const runJson = await runRes.json().catch(() => ({}));
           if (runRes.ok) {
@@ -1419,6 +1436,68 @@ export default function AutomaticPostingPage() {
                   </div>
                 </div>
 
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                  <div className="space-y-2">
+                    <label className="block text-sm font-medium text-neutral-100">
+                      Output Language
+                    </label>
+                    <select
+                      value={outputLanguage}
+                      onChange={(e) => setOutputLanguage(e.target.value)}
+                      className={inputClass}
+                    >
+                      <option value="en">English (en)</option>
+                      <option value="es">Spanish (es)</option>
+                      <option value="fr">French (fr)</option>
+                      <option value="de">German (de)</option>
+                      <option value="pt">Portuguese (pt)</option>
+                      <option value="hi">Hindi (hi)</option>
+                      <option value="ar">Arabic (ar)</option>
+                      <option value="ja">Japanese (ja)</option>
+                    </select>
+                  </div>
+
+                  <div className="space-y-2">
+                    <label className="block text-sm font-medium text-neutral-100">
+                      Target Market
+                    </label>
+                    <input
+                      type="text"
+                      value={targetMarket}
+                      onChange={(e) => setTargetMarket(e.target.value)}
+                      placeholder="e.g. Global, US, UK, EU, India"
+                      className={inputClass}
+                    />
+                  </div>
+
+                  <div className="space-y-2">
+                    <label className="block text-sm font-medium text-neutral-100">
+                      Timezone
+                    </label>
+                    <input
+                      type="text"
+                      value={userTimezone}
+                      onChange={(e) => setUserTimezone(e.target.value)}
+                      placeholder="e.g. America/New_York, Europe/Amsterdam"
+                      className={inputClass}
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#7C5CFF]/35 bg-[#7C5CFF]/10 px-4 py-3 text-xs">
+                  <div className="space-y-0.5">
+                    <div className="font-semibold text-white">
+                      Credit-Safe Pre-Render Flow
+                    </div>
+                    <div className="text-neutral-300">
+                      Step 1 drafts &amp; audits the storyboard first (1 credit). Video clips ({durationSeconds === 30 ? "4 clips" : "2 clips"}) only render after script verification, with automatic refunds if any render fails.
+                    </div>
+                  </div>
+                  <div className="shrink-0 rounded-lg border border-white/15 bg-[#111111] px-3 py-1.5 font-semibold text-[#C4B5FD]">
+                    Script Audit: 1 credit
+                  </div>
+                </div>
+
                 <div className="space-y-3 rounded-xl border border-white/15 bg-[#161616] p-4">
                   <div className="flex flex-wrap items-center justify-between gap-4">
                     <div className="space-y-1">
@@ -1429,8 +1508,8 @@ export default function AutomaticPostingPage() {
                       </div>
                       <p className="text-xs text-neutral-300">
                         {autoPublish
-                          ? "Clips generate 30 mins ahead, combine, and publish automatically at scheduled slot times."
-                          : "Clips generate 30 mins ahead and wait for your review/clip edits before combining & posting."}
+                          ? "Clips generate 7–8 hours ahead (with automatic retry if any issue occurs), combine, and publish at scheduled slot times."
+                          : "Clips generate 7–8 hours ahead and wait for your review or clip edits before combining & posting."}
                       </p>
                     </div>
 
@@ -1683,3 +1762,7 @@ export default function AutomaticPostingPage() {
     </AppShell>
   );
 }
+
+
+
+

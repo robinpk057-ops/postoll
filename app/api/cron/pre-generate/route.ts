@@ -1,5 +1,8 @@
-import { NextRequest, NextResponse } from "next/server";
+﻿import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+
+const PRE_GEN_LEAD_HOURS = 8;
+const PRE_GEN_LEAD_MINUTES = PRE_GEN_LEAD_HOURS * 60;
 
 function getNextSlotDate(dayOfWeek: number, postTime: string, now: Date): Date {
   const [hh, mm, ss] = String(postTime || "10:00:00").split(":").map(Number);
@@ -33,7 +36,7 @@ export async function GET(req: NextRequest) {
     auth: { persistSession: false, autoRefreshToken: false },
   });
   const now = new Date();
-  const thirtyMinsLater = new Date(now.getTime() + 30 * 60 * 1000);
+  const leadWindowEnd = new Date(now.getTime() + PRE_GEN_LEAD_MINUTES * 60 * 1000);
 
   const { data: slots, error } = await supabase
     .from("workflow_schedule_slots")
@@ -46,22 +49,26 @@ export async function GET(req: NextRequest) {
 
   const dueSlots = (slots || []).filter((slot) => {
     const slotDt = getNextSlotDate(Number(slot.day_of_week), String(slot.post_time), now);
-    return slotDt.getTime() >= now.getTime() && slotDt.getTime() <= thirtyMinsLater.getTime();
+    return slotDt.getTime() >= now.getTime() && slotDt.getTime() <= leadWindowEnd.getTime();
   });
 
   const triggered: string[] = [];
+  const retried: string[] = [];
   const origin = req.nextUrl.origin;
 
   for (const slot of dueSlots) {
-    const runDate = now.toISOString().slice(0, 10);
+    const slotDt = getNextSlotDate(Number(slot.day_of_week), String(slot.post_time), now);
+    const runDate = slotDt.toISOString().slice(0, 10);
+
     const { data: existing } = await supabase
       .from("generation_jobs")
-      .select("id")
+      .select("id, status")
       .eq("workflow_id", slot.workflow_id)
       .eq("run_date", runDate)
-      .limit(1);
+      .limit(1)
+      .maybeSingle();
 
-    if (existing && existing.length > 0) continue;
+    if (existing && existing.status !== "failed") continue;
 
     const res = await fetch(`${origin}/api/ai-director/run-daily`, {
       method: "POST",
@@ -72,20 +79,25 @@ export async function GET(req: NextRequest) {
       body: JSON.stringify({
         workflowId: slot.workflow_id,
         runDate,
-        scheduledForLeadMinutes: 30,
+        scheduledForLeadMinutes: PRE_GEN_LEAD_MINUTES,
       }),
     });
 
     if (res.ok) {
       triggered.push(slot.id);
+      if (existing?.status === "failed") {
+        retried.push(slot.id);
+      }
     }
   }
 
   return NextResponse.json({
     ok: true,
-    windowMinutes: 30,
+    windowHours: PRE_GEN_LEAD_HOURS,
+    windowMinutes: PRE_GEN_LEAD_MINUTES,
     checkedSlots: (slots || []).length,
     triggeredCount: triggered.length,
+    retriedFailedCount: retried.length,
     triggeredSlotIds: triggered,
   });
 }

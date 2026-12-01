@@ -1,4 +1,4 @@
-import {
+﻿import {
   assertGeminiResponseSafe,
   STRICT_GEMINI_SAFETY_SETTINGS,
 } from "@/lib/safety-guardrail";
@@ -267,6 +267,7 @@ function buildDailyPrompt(
     `- Target Duration: ${targetSec} seconds (${clipCount} sequential ~8-second generation units)`,
     `- Language: ${settings.voice_config?.language || "en"}`,
     `- Voice Preset: ${settings.voice_config?.preset || "warm_clear"}`,
+    `- Target Market / Timezone: ${brief.targetMarket || "Global"} / ${brief.timezone || "UTC"}`,
     "",
     "USER DETAILED BRIEF & IDEA (MUST MATCH FAITHFULLY):",
     `- Goal: ${brief.goal || "Engage audience and drive meaningful action"}`,
@@ -828,3 +829,5 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }
+
+

@@ -23,6 +23,8 @@ export interface DetailedBrief {
   pacingAndCta: string; // Hook style, narrative arc, call-to-action or product tie-in
   avoidRules?: string; // Things Gemini must never generate or mention
   storyArcNotes?: string; // Optional serialized plot memory (e.g., love story episodes)
+  targetMarket?: string; // e.g. "Global", "US", "Germany", "India"
+  timezone?: string; // IANA timezone, e.g. "America/New_York", "Europe/Amsterdam"
 }
 
 export interface ReferenceAsset {
@@ -66,3 +68,4 @@ export interface WorkflowDirectorSettings {
   auto_publish: boolean;
   recent_angles: RecentAngleEntry[];
 }
+
