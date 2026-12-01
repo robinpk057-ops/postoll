@@ -6,6 +6,7 @@ import { execFileSync } from "node:child_process";
 import ffmpegPath from "ffmpeg-static";
 import { createClient } from "@/lib/supabase/server";
 import { validateSafetyText } from "@/lib/safety-guardrail";
+import { alignNextSceneToRenderedClip, scoreCompletedVideo, type ManagedScene } from "@/lib/ai-director/production-manager";
 
 const STORAGE_BUCKET = process.env.SUPABASE_MEDIA_BUCKET || "reels";
 const SPEED_FACTOR = 1.08;
@@ -295,7 +296,18 @@ export async function POST(req: NextRequest) {
     const cookieHeader = req.headers.get("cookie") || "";
 
     for (let idx = 0; idx < activeScenes.length; idx++) {
-      const sc = activeScenes[idx] as Record<string, unknown>;
+      let sc = activeScenes[idx] as Record<string, unknown>;
+      if (idx > 0 && previousFrameUrl) {
+        const aligned = await alignNextSceneToRenderedClip({
+          previousFrameUrl,
+          previousScene: activeScenes[idx - 1] as ManagedScene,
+          nextScene: sc as unknown as ManagedScene,
+          coreIdea: job.prompt || storyboard.angleSummary || "",
+          voiceEnabled: storyboard.voiceAndDialogueToggleState !== "DISABLED",
+        });
+        sc = { ...sc, ...aligned };
+        activeScenes[idx] = sc;
+      }
       const sceneNum = Number(sc.sceneNumber) || idx + 1;
       let clipUrl = typeof sc.videoUrl === "string" && sc.videoUrl.startsWith("http")
         ? sc.videoUrl
@@ -442,6 +454,45 @@ export async function POST(req: NextRequest) {
         .eq("user_id", user.id);
     }
 
+    const scorecard = await scoreCompletedVideo({
+      coreIdea: job.prompt || storyboard.angleSummary || "",
+      storyboard: { ...storyboard, scenes: activeScenes },
+      stitchedClipCount: stitchedClips.length,
+      hasFinalVideo: hasRealMedia,
+    });
+
+    await supabase
+      .from("generation_jobs")
+      .update({
+        storyboard_json: {
+          ...storyboard,
+          scenes: activeScenes,
+          managerScorecard: scorecard,
+        },
+      })
+      .eq("id", jobId);
+
+    if (job.workflow_id && scorecard.improvementsForNextRun) {
+      const { data: wfData } = await supabase
+        .from("workflows")
+        .select("recent_angles")
+        .eq("id", job.workflow_id)
+        .maybeSingle();
+      const existingAngles = Array.isArray(wfData?.recent_angles) ? wfData.recent_angles : [];
+      const nextAngles = [
+        ...existingAngles,
+        {
+          date: new Date().toISOString().slice(0, 10),
+          hook: `[Manager Score ${scorecard.overallScore}/10] ${storyboard.hook || "Video Run"}`,
+          angleSummary: scorecard.improvementsForNextRun,
+        },
+      ].slice(-30);
+      await supabase
+        .from("workflows")
+        .update({ recent_angles: nextAngles })
+        .eq("id", job.workflow_id);
+    }
+
     return NextResponse.json({
       ok: true,
       hasRealMedia,
@@ -451,6 +502,7 @@ export async function POST(req: NextRequest) {
       job: updatedJob,
       stitchedClipCount: stitchedClips.length,
       publishedAccountIds: accountIdsToUse,
+      managerScorecard: scorecard,
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Failed to stitch and publish.";
