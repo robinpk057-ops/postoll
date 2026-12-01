@@ -1,4 +1,4 @@
-﻿import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 
 type JsonObject = Record<string, unknown>;
 type SupportedAspectRatio = "1:1" | "9:16" | "16:9" | "4:5";
@@ -290,7 +290,7 @@ async function createVideoJob(params: {
   const payload: Record<string, unknown> = {
     model,
     prompt,
-    duration: 8,
+    duration: Number(process.env.OPENROUTER_VIDEO_DURATION) || 5,
     aspect_ratio: aspectRatio,
     generate_audio: generateAudio,
   };
@@ -423,9 +423,17 @@ async function waitForVideoJob(
           ? (data.error as Record<string, unknown>)
           : null;
       const message =
-        typeof errorObject?.message === "string"
+        typeof data.error === "string" && data.error.trim()
+          ? data.error
+          : typeof errorObject?.message === "string" && errorObject.message.trim()
           ? errorObject.message
-          : "OpenRouter video generation failed.";
+          : typeof data.fail_reason === "string" && data.fail_reason.trim()
+          ? data.fail_reason
+          : typeof data.detail === "string" && data.detail.trim()
+          ? data.detail
+          : typeof data.message === "string" && data.message.trim()
+          ? data.message
+          : `OpenRouter video generation failed (${JSON.stringify(data).slice(0, 220)}).`;
       throw new Error(message);
     }
 

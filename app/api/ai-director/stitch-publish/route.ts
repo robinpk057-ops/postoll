@@ -202,6 +202,32 @@ export async function POST(req: NextRequest) {
     }
 
     const storyboard = job.storyboard_json || {};
+    let workflowRefImageUrl: string | null =
+      Array.isArray(storyboard.referenceAssets) &&
+      typeof storyboard.referenceAssets[0]?.url === "string"
+        ? storyboard.referenceAssets[0].url
+        : null;
+
+    if (!workflowRefImageUrl && job.workflow_id) {
+      const { data: wfRow } = await supabase
+        .from("workflows")
+        .select("reference_assets, reference_image_url, character_image_url, product_image_url")
+        .eq("id", job.workflow_id)
+        .maybeSingle();
+      if (wfRow) {
+        const assets = Array.isArray(wfRow.reference_assets) ? wfRow.reference_assets : [];
+        const firstAsset = assets.find(
+          (a: { kind?: string; url?: string }) =>
+            a?.kind !== "style_example" && typeof a?.url === "string" && a.url.length > 0
+        );
+        workflowRefImageUrl =
+          firstAsset?.url ||
+          wfRow.character_image_url ||
+          wfRow.product_image_url ||
+          wfRow.reference_image_url ||
+          null;
+      }
+    }
     const scenes = Array.isArray(storyboard.scenes) ? storyboard.scenes : [];
     const targetSeconds: 15 | 30 =
       Number(job.duration_seconds || storyboard.duration_seconds) === 30 ? 30 : 15;
@@ -271,7 +297,8 @@ export async function POST(req: NextRequest) {
             },
             reelDuration: String(targetSeconds) as "15" | "30",
             aspectRatio: job.aspect_ratio || "9:16",
-            hasReferenceImage: Boolean(storyboard.characterAndVisualAnchor),
+            hasReferenceImage: Boolean(workflowRefImageUrl || storyboard.characterAndVisualAnchor),
+            referenceImageUrl: workflowRefImageUrl,
             previousFrameUrl,
             voiceAndDialogueEnabled: storyboard.voiceAndDialogueToggleState !== "DISABLED",
           }),
