@@ -1082,42 +1082,8 @@ async function handleCombineClipsAndPublish(job: GeneratedJobItem) {
                     Plan Category &amp; Creative Direction
                   </h2>
                   <p className="text-sm text-neutral-300">
-                    Select Business or Cartoon—or enter a custom category—and define your video series details.
+                    Choose your output format and define your series details, audience, and creative direction.
                   </p>
-                </div>
-
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                  {PLAN_OPTIONS.map((option) => {
-                    const isSelected = selectedPlanId === option.id;
-                    return (
-                      <button
-                        key={option.id}
-                        type="button"
-                        onClick={() => setSelectedPlanId(option.id)}
-                        className={`rounded-2xl border p-4 text-left transition-all ${
-                          isSelected
-                            ? "border-[#7C5CFF] bg-[#7C5CFF]/15 text-white"
-                            : "border-white/15 bg-[#161616] text-white hover:border-white/35"
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-sm font-bold">{option.label}</span>
-                          <span
-                            className="rounded-full px-2.5 py-0.5 text-[10px] font-bold"
-                            style={{
-                              backgroundColor: option.accentBg,
-                              color: option.accentText,
-                            }}
-                          >
-                            {option.style}
-                          </span>
-                        </div>
-                        <p className="mt-2 text-xs leading-relaxed text-neutral-300">
-                          {option.description}
-                        </p>
-                      </button>
-                    );
-                  })}
                 </div>
 
                 <div className="space-y-2">
@@ -1323,25 +1289,31 @@ async function handleCombineClipsAndPublish(job: GeneratedJobItem) {
               <div className="space-y-6">
                 <div className="space-y-1">
                   <h2 className="text-xl font-bold text-white">
-                    Detailed Script &amp; Reference Video Links
+                    {contentFormat === "image"
+                      ? "Post Angle & Reference Image / Video URLs"
+                      : "Detailed Script & Reference Image / Video Links"}
                   </h2>
                   <p className="text-sm text-neutral-300">
-                    Provide a structured script or scene plan for accurate video generation, plus optional reference video URLs.
+                    {contentFormat === "image"
+                      ? "Add an optional hook or call to action and paste reference image or video URLs for your static post."
+                      : "Provide a structured script or scene plan for accurate video generation, plus optional reference image or video URLs."}
                   </p>
                 </div>
 
-                <div className="space-y-2">
-                  <label className="block text-sm font-medium text-neutral-100">
-                    Detailed Script / Scene-by-Scene Content Plan
-                  </label>
-                  <textarea
-                    rows={7}
-                    value={scriptOutline}
-                    onChange={(e) => setScriptOutline(e.target.value)}
-                    placeholder="Outline the opening hook, scene progression, narration/voiceover lines, on-screen visuals, and closing takeaway..."
-                    className={inputClass}
-                  />
-                </div>
+                {contentFormat !== "image" && (
+                  <div className="space-y-2">
+                    <label className="block text-sm font-medium text-neutral-100">
+                      Detailed Script / Scene-by-Scene Content Plan
+                    </label>
+                    <textarea
+                      rows={7}
+                      value={scriptOutline}
+                      onChange={(e) => setScriptOutline(e.target.value)}
+                      placeholder="Outline the opening hook, scene progression, narration/voiceover lines, on-screen visuals, and closing takeaway..."
+                      className={inputClass}
+                    />
+                  </div>
+                )}
 
                 <div className="space-y-2">
                   <label className="block text-sm font-medium text-neutral-100">
@@ -1358,13 +1330,13 @@ async function handleCombineClipsAndPublish(job: GeneratedJobItem) {
 
                 <div className="space-y-2">
                   <label className="block text-sm font-medium text-neutral-100">
-                    Reference Video URLs (Optional — one link per line)
+                    Reference Image / Video URLs (Optional — one link per line)
                   </label>
                   <textarea
                     rows={3}
                     value={referenceLinksText}
                     onChange={(e) => setReferenceLinksText(e.target.value)}
-                    placeholder={"https://www.youtube.com/watch?v=example\nhttps://www.instagram.com/reel/example"}
+                    placeholder={"https://example.com/reference-image.jpg\nhttps://www.youtube.com/watch?v=example"}
                     className={inputClass}
                   />
                 </div>
@@ -1831,6 +1803,8 @@ async function handleCombineClipsAndPublish(job: GeneratedJobItem) {
     </AppShell>
   );
 }
+
+
 
 
 
