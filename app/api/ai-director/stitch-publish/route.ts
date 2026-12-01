@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+﻿import { NextRequest, NextResponse } from "next/server";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -228,6 +228,13 @@ export async function POST(req: NextRequest) {
 
     if (jobErr || !job) {
       return NextResponse.json({ error: "Generation job not found" }, { status: 404 });
+    }
+
+    if (job.approval_status === "pending_approval") {
+      return NextResponse.json(
+        { error: "Script approval required before combining and publishing clips." },
+        { status: 409 }
+      );
     }
 
     const storyboard = job.storyboard_json || {};
@@ -519,3 +526,4 @@ export async function POST(req: NextRequest) {
     fs.rmSync(workDir, { recursive: true, force: true });
   }
 }
+

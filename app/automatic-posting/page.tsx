@@ -158,6 +158,7 @@ export default function AutomaticPostingPage() {
   const [editNarration, setEditNarration] = useState<string>("");
   const [regeneratingClipKey, setRegeneratingClipKey] = useState<string | null>(null);
   const [stitchingJobId, setStitchingJobId] = useState<string | null>(null);
+  const [approvingJobId, setApprovingJobId] = useState<string | null>(null);
   const DRAFT_STORAGE_KEY = "postoll:four_section_draft:v1";
   const [draftHydrated, setDraftHydrated] = useState<boolean>(false);
   const [deletingJobId, setDeletingJobId] = useState<string | null>(null);
@@ -494,7 +495,31 @@ export default function AutomaticPostingPage() {
     }
   }
 
-  async function handleCombineClipsAndPublish(job: GeneratedJobItem) {
+  async function handleApproveScript(job: GeneratedJobItem) {
+    setError(null);
+    setApprovingJobId(job.id);
+    try {
+      const res = await fetch("/api/ai-director/approve-script", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jobId: job.id,
+          storyboard: job.storyboard_json,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(json?.error || "Failed to approve script.");
+      }
+      await refreshAccountAndJobs();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Script approval failed.");
+    } finally {
+      setApprovingJobId(null);
+    }
+  }
+
+async function handleCombineClipsAndPublish(job: GeneratedJobItem) {
     setError(null);
     setStitchingJobId(job.id);
     try {
@@ -1762,6 +1787,7 @@ export default function AutomaticPostingPage() {
     </AppShell>
   );
 }
+
 
 
 
