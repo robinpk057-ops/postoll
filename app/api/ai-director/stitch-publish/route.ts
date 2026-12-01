@@ -47,7 +47,21 @@ async function uploadBufferToStorage(
   contentType: string
 ): Promise<string> {
   const bucketName = await ensureStorageBucketExists();
-  const { error } = await supabase.storage
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+  let storageClient:
+    | Awaited<ReturnType<typeof createClient>>
+    | ReturnType<typeof import("@supabase/supabase-js").createClient> = supabase;
+
+  if (url && serviceKey) {
+    const { createClient: createAdminClient } = await import("@supabase/supabase-js");
+    storageClient = createAdminClient(url, serviceKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+  }
+
+  const { error } = await storageClient.storage
     .from(bucketName)
     .upload(objectPath, buffer, {
       contentType,
@@ -58,7 +72,7 @@ async function uploadBufferToStorage(
     throw new Error(`Storage upload failed (${objectPath}): ${error.message}`);
   }
 
-  const { data } = supabase.storage.from(bucketName).getPublicUrl(objectPath);
+  const { data } = storageClient.storage.from(bucketName).getPublicUrl(objectPath);
   return data.publicUrl;
 }
 
