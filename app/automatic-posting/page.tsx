@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useEffect, useState, type ChangeEvent } from "react";
 import Link from "next/link";
@@ -31,20 +31,44 @@ type ConnectedAccount = {
   connected?: boolean;
 };
 
+type ClipMicroBeat = {
+  timeWindowMs?: string;
+  actionAndMovement?: string;
+  cameraAngleAndMotion?: string;
+  expressionAndBodyLanguage?: string;
+  dialogueAndBackgroundVoice?: string;
+  backgroundToneAndSfx?: string;
+};
+
 type ClipScene = {
   sceneNumber?: number;
+  startSec?: number;
+  endSec?: number;
+  voiceAndDialogueStatus?: "ON" | "OFF" | string;
+  characterAndProductSpec?: string;
+  environmentAndPropLayout?: string;
+  continuationFromPreviousScene?: string;
+  microBeats?: ClipMicroBeat[];
   visualPrompt?: string;
+  motionOrCameraNote?: string;
   narration?: string;
+  narrationOrOverlayText?: string;
   durationSeconds?: number;
 };
 
 type StoryboardPreview = {
   hook?: string;
   angleSummary?: string;
+  characterAndVisualAnchor?: string;
+  environmentAndPropsMaster?: string;
+  voiceAndDialogueToggleState?: "ENABLED" | "DISABLED" | string;
+  voiceoverScript?: string;
   caption?: string;
   hashtags?: string[];
   scenes?: ClipScene[];
 };
+
+type SoundDialogueChoice = "dialogue_and_sound" | "sound_only" | "off";
 
 type GeneratedJobItem = {
   id: string;
@@ -134,6 +158,11 @@ export default function AutomaticPostingPage() {
   const [editNarration, setEditNarration] = useState<string>("");
   const [regeneratingClipKey, setRegeneratingClipKey] = useState<string | null>(null);
   const [stitchingJobId, setStitchingJobId] = useState<string | null>(null);
+  const DRAFT_STORAGE_KEY = "postoll:four_section_draft:v1";
+  const [draftHydrated, setDraftHydrated] = useState<boolean>(false);
+  const [deletingJobId, setDeletingJobId] = useState<string | null>(null);
+  const [soundDialogueMode, setSoundDialogueMode] =
+    useState<SoundDialogueChoice>("dialogue_and_sound");
 
   const [selectedPlanId, setSelectedPlanId] = useState<"business" | "cartoon" | "custom">("business");
   const [customCategoryName, setCustomCategoryName] = useState<string>("");
@@ -141,6 +170,85 @@ export default function AutomaticPostingPage() {
   const [audienceAndTone, setAudienceAndTone] = useState<string>("");
   const [coreConcept, setCoreConcept] = useState<string>("");
   const [creativeNotes, setCreativeNotes] = useState<string>("");
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(DRAFT_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as {
+          selectedPlanId?: "business" | "cartoon" | "custom";
+          customCategoryName?: string;
+          seriesName?: string;
+          audienceAndTone?: string;
+          coreConcept?: string;
+          creativeNotes?: string;
+          soundDialogueMode?: SoundDialogueChoice;
+        };
+        if (
+          parsed.selectedPlanId === "business" ||
+          parsed.selectedPlanId === "cartoon" ||
+          parsed.selectedPlanId === "custom"
+        ) {
+          setSelectedPlanId(parsed.selectedPlanId);
+        }
+        if (typeof parsed.customCategoryName === "string") {
+          setCustomCategoryName(parsed.customCategoryName);
+        }
+        if (typeof parsed.seriesName === "string") {
+          setSeriesName(parsed.seriesName);
+        }
+        if (typeof parsed.audienceAndTone === "string") {
+          setAudienceAndTone(parsed.audienceAndTone);
+        }
+        if (typeof parsed.coreConcept === "string") {
+          setCoreConcept(parsed.coreConcept);
+        }
+        if (typeof parsed.creativeNotes === "string") {
+          setCreativeNotes(parsed.creativeNotes);
+        }
+        if (
+          parsed.soundDialogueMode === "dialogue_and_sound" ||
+          parsed.soundDialogueMode === "sound_only" ||
+          parsed.soundDialogueMode === "off"
+        ) {
+          setSoundDialogueMode(parsed.soundDialogueMode);
+        }
+      }
+    } catch {
+      // Ignore storage read issues
+    } finally {
+      setDraftHydrated(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!draftHydrated) return;
+    try {
+      window.localStorage.setItem(
+        DRAFT_STORAGE_KEY,
+        JSON.stringify({
+          selectedPlanId,
+          customCategoryName,
+          seriesName,
+          audienceAndTone,
+          coreConcept,
+          creativeNotes,
+          soundDialogueMode,
+        })
+      );
+    } catch {
+      // Ignore storage write issues
+    }
+  }, [
+    draftHydrated,
+    selectedPlanId,
+    customCategoryName,
+    seriesName,
+    audienceAndTone,
+    coreConcept,
+    creativeNotes,
+    soundDialogueMode,
+  ]);
 
   const [photos, setPhotos] = useState<UploadedPhotoItem[]>([]);
   const [photoUsageRule, setPhotoUsageRule] = useState<string>(
@@ -307,11 +415,31 @@ export default function AutomaticPostingPage() {
     setCreatedResult(null);
   }
 
-  function startEditingClip(jobId: string, sceneIndex: number, scene: ClipScene) {
+    function startEditingClip(jobId: string, sceneIndex: number, scene: ClipScene) {
     setEditingJobId(jobId);
     setEditingSceneIndex(sceneIndex);
     setEditVisualPrompt(scene.visualPrompt || "");
-    setEditNarration(scene.narration || "");
+    setEditNarration(scene.narrationOrOverlayText || scene.narration || "");
+  }
+
+  async function handleDeleteGeneratedJob(jobId: string) {
+    setError(null);
+    setDeletingJobId(jobId);
+    try {
+      const res = await fetch(`/api/ai-director/jobs/${encodeURIComponent(jobId)}`, {
+        method: "DELETE",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.error || "Failed to delete generated script.");
+      }
+      setRecentJobs((prev) => prev.filter((item) => item.id !== jobId));
+      setStatusMessage("Deleted generated script.");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to delete generated script.");
+    } finally {
+      setDeletingJobId(null);
+    }
   }
 
   async function handleRegenerateSingleClip(
@@ -1433,18 +1561,28 @@ export default function AutomaticPostingPage() {
                         </div>
                       </div>
 
-                      {job.status === "completed" && (
+                                            <div className="flex items-center gap-2">
                         <button
                           type="button"
-                          disabled={stitchingJobId === job.id}
-                          onClick={() => handleCombineClipsAndPublish(job)}
-                          className="rounded-xl bg-[#7C5CFF] px-4 py-2 text-xs font-bold text-white hover:bg-[#6A48F5] disabled:opacity-50"
+                          disabled={deletingJobId === job.id}
+                          onClick={() => handleDeleteGeneratedJob(job.id)}
+                          className="rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs font-bold text-red-200 hover:bg-red-500/20 disabled:opacity-50"
                         >
-                          {stitchingJobId === job.id
-                            ? "Combining & Publishing..."
-                            : "Combine Clips & Publish"}
+                          {deletingJobId === job.id ? "Deleting..." : "Delete Script"}
                         </button>
-                      )}
+                        {job.status === "completed" && (
+                          <button
+                            type="button"
+                            disabled={stitchingJobId === job.id}
+                            onClick={() => handleCombineClipsAndPublish(job)}
+                            className="rounded-xl bg-[#7C5CFF] px-4 py-2 text-xs font-bold text-white hover:bg-[#6A48F5] disabled:opacity-50"
+                          >
+                            {stitchingJobId === job.id
+                              ? "Combining & Publishing..."
+                              : "Combine Clips & Publish"}
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     {job.storyboard_json?.caption && (
