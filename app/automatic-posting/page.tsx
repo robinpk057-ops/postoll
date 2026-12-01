@@ -1317,7 +1317,7 @@ export default function AutomaticPostingPage() {
                     Posting Schedule, Target Accounts &amp; Specifications
                   </h2>
                   <p className="text-sm text-neutral-300">
-                    Content generates 30 minutes before your scheduled time. Select target accounts, framing, and duration (15s or 30s).
+                    Content pre-generates 7–8 hours ahead with automatic retry on errors. Select target accounts, framing, and duration (15s or 30s).
                   </p>
                 </div>
 
@@ -1762,6 +1762,7 @@ export default function AutomaticPostingPage() {
     </AppShell>
   );
 }
+
 
 
 
