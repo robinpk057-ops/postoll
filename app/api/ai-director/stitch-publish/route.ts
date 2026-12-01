@@ -367,15 +367,23 @@ export async function POST(req: NextRequest) {
         "video/mp4"
       );
 
-      const lastFrameFile = path.join(workDir, `clip-${sceneNum}-last.png`);
-      extractLastFramePng(ffmpegBin, clipFile, lastFrameFile);
-      const frameBuffer = fs.readFileSync(lastFrameFile);
-      previousFrameUrl = await uploadBufferToStorage(
-        supabase,
-        `${user.id}/${jobId}/frame-${sceneNum}-end.png`,
-        frameBuffer,
-        "image/png"
-      );
+      if (ffmpegBin) {
+        try {
+          const lastFrameFile = path.join(workDir, `clip-${sceneNum}-last.png`);
+          extractLastFramePng(ffmpegBin, clipFile, lastFrameFile);
+          const frameBuffer = fs.readFileSync(lastFrameFile);
+          previousFrameUrl = await uploadBufferToStorage(
+            supabase,
+            `${user.id}/${jobId}/frame-${sceneNum}-end.png`,
+            frameBuffer,
+            "image/png"
+          );
+        } catch {
+          previousFrameUrl = null;
+        }
+      } else {
+        previousFrameUrl = null;
+      }
 
       stitchedClips.push({
         clipIndex: idx,
