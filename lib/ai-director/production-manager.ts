@@ -1,4 +1,4 @@
-import { GoogleGenAI } from "@google/genai";
+﻿import { GoogleGenAI } from "@google/genai";
 
 export interface ManagedScene {
   sceneNumber: number;
@@ -95,12 +95,30 @@ export function buildManagerDirectorGuidance(params: {
   voiceEnabled: boolean;
   captionsRequested: boolean;
   hasReferenceAssets: boolean;
+  contentFormat?: "video" | "image" | "carousel" | string;
   pastLearnings?: string[];
 }): string {
+  const isImage = String(params.contentFormat || "").toLowerCase() === "image";
   const pastNotes =
     Array.isArray(params.pastLearnings) && params.pastLearnings.length > 0
       ? params.pastLearnings.slice(-5).map((l, i) => `  ${i + 1}. ${stripSensitiveTokens(l)}`).join("\n")
+      : isImage
+      ? "  - First automated static image run: prioritize crisp focal subject framing, balanced lighting, and clean composition."
       : "  - First automated run: prioritize natural motion, clear camera framing, and strict subject/prop lock.";
+
+  if (isImage) {
+    return [
+      "PRODUCTION MANAGER SUPERVISION BRIEF — STATIC IMAGE MODE (OBSERVE & ENFORCE ON FIRST PASS):",
+      `- Output Format: STATIC IMAGE POST (single still image + social caption; NO video clips, NO motion/camera panning, NO audio/voiceover).`,
+      `- Creator Image Script / Core Requirement: ${stripSensitiveTokens(params.userIdea || "Engaging static social post")}`,
+      `- Reference Media Attached: ${params.hasReferenceAssets ? "YES — preserve exact subject appearance, product geometry, colors, and brand identity from uploaded image(s)." : "NO — craft an unmistakable, original visual composition."}`,
+      `- On-Image Text / Overlay Rule: ${params.captionsRequested ? "Keep any on-image headline short, crisp, and legible; put full copy in the post caption." : "Keep image clean and uncluttered; put full storytelling in the post caption."}`,
+      "- Policy & Originality Rule: Never use trademarked franchise names, logos, or copyrighted characters; craft 100% original designs.",
+      "- Still-Image Craft: Define clear foreground/background depth, lighting direction, color harmony, lens framing, and a single decisive visual scene in Scene 1.",
+      "- Day-over-Day Learnings From Prior Posts:",
+      pastNotes,
+    ].join("\n");
+  }
 
   return [
     "PRODUCTION MANAGER SUPERVISION BRIEF (OBSERVE & ENFORCE ON FIRST PASS):",
@@ -121,8 +139,11 @@ export async function superviseAndRepairStoryboard(params: {
   voiceEnabled: boolean;
   hasReferenceImage: boolean;
   captionsRequested?: boolean;
+  contentFormat?: "video" | "image" | "carousel" | string;
 }): Promise<ManagedStoryboard> {
-  const { storyboard, userIdea, voiceEnabled, hasReferenceImage, captionsRequested } = params;
+  const { storyboard, userIdea, voiceEnabled, hasReferenceImage, captionsRequested, contentFormat } = params;
+  const isImage = String(contentFormat || "").toLowerCase() === "image";
+  const effectiveVoice = isImage ? false : voiceEnabled;
   let sanitizedAny = false;
   const patchedFields: string[] = [];
 
@@ -150,10 +171,12 @@ export async function superviseAndRepairStoryboard(params: {
 
     const rawNarration = sc.narrationOrOverlayText || sc.narration || "";
     let cleanedNarration = cleanField(rawNarration, `scene_${sceneNum}.narration`);
-    if (voiceEnabled && !cleanedNarration) {
+    if (isImage) {
+      cleanedNarration = cleanField(rawNarration || storyboard.caption || "", `scene_${sceneNum}.overlay`);
+    } else if (effectiveVoice && !cleanedNarration) {
       cleanedNarration = `Scene ${sceneNum}: ${cleanField(storyboard.hook || userIdea, "hook").slice(0, 110)}`;
       patchedFields.push(`scene_${sceneNum}.narration_filled`);
-    } else if (!voiceEnabled) {
+    } else if (!effectiveVoice) {
       cleanedNarration = "Voice & dialogue OFF (natural ambient SFX and background music only).";
     }
 
@@ -171,7 +194,7 @@ export async function superviseAndRepairStoryboard(params: {
     return {
       ...sc,
       sceneNumber: sceneNum,
-      voiceAndDialogueStatus: voiceEnabled ? "ON" : "OFF",
+      voiceAndDialogueStatus: effectiveVoice ? "ON" : "OFF",
       characterAndProductSpec: cleanedChar,
       environmentAndPropLayout: cleanedEnv,
       continuationFromPreviousScene: continuation,
@@ -213,8 +236,8 @@ export async function superviseAndRepairStoryboard(params: {
     hook: cleanField(storyboard.hook, "hook"),
     characterAndVisualAnchor: cleanField(storyboard.characterAndVisualAnchor, "characterAndVisualAnchor"),
     environmentAndPropsMaster: cleanField(storyboard.environmentAndPropsMaster, "environmentAndPropsMaster"),
-    voiceAndDialogueToggleState: voiceEnabled ? "ENABLED" : "DISABLED",
-    voiceoverScript: voiceEnabled ? cleanField(storyboard.voiceoverScript, "voiceoverScript") : "",
+    voiceAndDialogueToggleState: effectiveVoice ? "ENABLED" : "DISABLED",
+    voiceoverScript: effectiveVoice ? cleanField(storyboard.voiceoverScript, "voiceoverScript") : "",
     caption: cleanField(storyboard.caption, "caption"),
     hashtags: Array.isArray(storyboard.hashtags)
       ? storyboard.hashtags.filter((h) => !/tmnt|ninja|disney|pixar|marvel/i.test(h))

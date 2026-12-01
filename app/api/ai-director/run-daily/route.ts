@@ -299,13 +299,16 @@ function buildDailyPrompt(
     voiceEnabled
       ? "   - Toggle is ON: Set voiceAndDialogueToggleState='ENABLED', each scene's voiceAndDialogueStatus='ON', populate dialogueAndBackgroundVoice in every microBeat and narrationOrOverlayText in every scene, and write a complete voiceoverScript."
       : "   - Toggle is OFF: Set voiceAndDialogueToggleState='DISABLED', each scene's voiceAndDialogueStatus='OFF', and note in dialogueAndBackgroundVoice / narrationOrOverlayText that spoken voice & dialogue are OFF per toggle while keeping visual action and background sound/music notes.",
-    `5. Generate ${clipCount} sequential scenes covering 0 to ${targetSec}s in ~8s units, and return 4 to 8 clean hashtags.`,
+    settings.content_format === "image"
+      ? "5. Generate 1 single still-image scene (sceneNumber=1) with a rich, detailed visualPrompt for static image generation, plus an engaging caption and 4 to 8 clean hashtags."
+      : `5. Generate ${clipCount} sequential scenes covering 0 to ${targetSec}s in ~8s units, and return 4 to 8 clean hashtags.`,
     "",
     buildManagerDirectorGuidance({
       userIdea: brief.coreIdea || brief.goal || "",
       charactersAndTone: brief.charactersAndTone || "",
       voiceEnabled,
       captionsRequested: /caption|subtitle/i.test(`${brief.pacingAndCta || ""} ${brief.storyArcNotes || ""}`),
+        contentFormat: settings.content_format,
       hasReferenceAssets: refs.length > 0,
       pastLearnings: (settings.recent_angles || []).map((a) => `${a.hook}: ${a.angleSummary}`),
     }),
@@ -844,6 +847,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }
+
+
 
 
 

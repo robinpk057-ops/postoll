@@ -1290,43 +1290,49 @@ async function handleCombineClipsAndPublish(job: GeneratedJobItem) {
                 <div className="space-y-1">
                   <h2 className="text-xl font-bold text-white">
                     {contentFormat === "image"
-                      ? "Post Angle & Reference Image / Video URLs"
+                      ? "Image Script & Reference Image / Video URLs"
                       : "Detailed Script & Reference Image / Video Links"}
                   </h2>
                   <p className="text-sm text-neutral-300">
                     {contentFormat === "image"
-                      ? "Add an optional hook or call to action and paste reference image or video URLs for your static post."
+                      ? "Write the script or visual prompt to generate your image, plus optional reference image or video URLs."
                       : "Provide a structured script or scene plan for accurate video generation, plus optional reference image or video URLs."}
                   </p>
+                </div>
+
+                <div className="space-y-2">
+                  <label className="block text-sm font-medium text-neutral-100">
+                    {contentFormat === "image"
+                      ? "Image Script / Generation Prompt"
+                      : "Detailed Script / Scene-by-Scene Content Plan"}
+                  </label>
+                  <textarea
+                    rows={contentFormat === "image" ? 5 : 7}
+                    value={scriptOutline}
+                    onChange={(e) => setScriptOutline(e.target.value)}
+                    placeholder={
+                      contentFormat === "image"
+                        ? "Describe the subject, composition, lighting, colors, setting, and details to generate the image..."
+                        : "Outline the opening hook, scene progression, narration/voiceover lines, on-screen visuals, and closing takeaway..."
+                    }
+                    className={inputClass}
+                  />
                 </div>
 
                 {contentFormat !== "image" && (
                   <div className="space-y-2">
                     <label className="block text-sm font-medium text-neutral-100">
-                      Detailed Script / Scene-by-Scene Content Plan
+                      Hook &amp; Call to Action (Optional)
                     </label>
-                    <textarea
-                      rows={7}
-                      value={scriptOutline}
-                      onChange={(e) => setScriptOutline(e.target.value)}
-                      placeholder="Outline the opening hook, scene progression, narration/voiceover lines, on-screen visuals, and closing takeaway..."
+                    <input
+                      type="text"
+                      value={hookAndCta}
+                      onChange={(e) => setHookAndCta(e.target.value)}
+                      placeholder="e.g., Open with the core problem statement; close with a prompt to comment or visit the link"
                       className={inputClass}
                     />
                   </div>
                 )}
-
-                <div className="space-y-2">
-                  <label className="block text-sm font-medium text-neutral-100">
-                    Hook &amp; Call to Action (Optional)
-                  </label>
-                  <input
-                    type="text"
-                    value={hookAndCta}
-                    onChange={(e) => setHookAndCta(e.target.value)}
-                    placeholder="e.g., Open with the core problem statement; close with a prompt to comment or visit the link"
-                    className={inputClass}
-                  />
-                </div>
 
                 <div className="space-y-2">
                   <label className="block text-sm font-medium text-neutral-100">
@@ -1803,6 +1809,7 @@ async function handleCombineClipsAndPublish(job: GeneratedJobItem) {
     </AppShell>
   );
 }
+
 
 
 
