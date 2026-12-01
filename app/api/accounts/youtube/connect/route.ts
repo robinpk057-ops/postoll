@@ -30,7 +30,7 @@ export async function POST(req: NextRequest) {
   const clientId = process.env.GOOGLE_CLIENT_ID || process.env.YOUTUBE_CLIENT_ID;
   const redirectUri =
     process.env.YOUTUBE_REDIRECT_URI ||
-    "https://postoll.vercel.app/api/accounts/youtube/callback";
+    "https://postoll.com/api/accounts/youtube/callback";
 
   if (!clientId) {
     return NextResponse.json(

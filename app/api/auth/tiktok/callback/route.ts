@@ -3,7 +3,7 @@ import { createClient as createAdminClient } from "@supabase/supabase-js";
 import { createClient as createServerClient } from "@/lib/supabase/server";
 import { linkAccountToWorkflow } from "@/lib/account-guard";
 
-const SITE = process.env.NEXT_PUBLIC_SITE_URL || "https://postoll.vercel.app";
+const SITE = process.env.NEXT_PUBLIC_SITE_URL || "https://postoll.com";
 
 export async function GET(request: NextRequest) {
   try {

@@ -11,11 +11,11 @@ export async function GET() {
 - Manage content libraries, calendars, and connected social accounts
 
 ## Key Pages
-- Home: https://postoll.vercel.app/
-- Sign In: https://postoll.vercel.app/login
-- Create Account: https://postoll.vercel.app/signup
-- Privacy Policy: https://postoll.vercel.app/privacy
-- Data Deletion: https://postoll.vercel.app/data-deletion
+- Home: https://postoll.com/
+- Sign In: https://postoll.com/login
+- Create Account: https://postoll.com/signup
+- Privacy Policy: https://postoll.com/privacy
+- Data Deletion: https://postoll.com/data-deletion
 `;
 
   return new NextResponse(body, {

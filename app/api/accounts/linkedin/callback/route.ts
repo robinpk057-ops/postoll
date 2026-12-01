@@ -3,7 +3,7 @@ import { createClient as createServiceClient } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
 import { linkAccountToWorkflow } from "@/lib/account-guard";
 
-const SITE = process.env.NEXT_PUBLIC_SITE_URL || "https://postoll.vercel.app";
+const SITE = process.env.NEXT_PUBLIC_SITE_URL || "https://postoll.com";
 
 function parseState(
   rawState: string | null,
@@ -55,7 +55,7 @@ export async function GET(req: NextRequest) {
   const clientSecret = process.env.LINKEDIN_CLIENT_SECRET;
   const redirectUri =
     process.env.LINKEDIN_REDIRECT_URI ||
-    "https://postoll.vercel.app/api/accounts/linkedin/callback";
+    "https://postoll.com/api/accounts/linkedin/callback";
 
   if (!clientId || !clientSecret) {
     return NextResponse.redirect(

@@ -20,7 +20,7 @@ export const metadata: Metadata = {
     title: "Postoll — AI Social Media Studio & Automated Scheduler",
     description:
       "Create AI posts, reels, and visuals—and automate scheduling and publishing across social channels with Postoll.",
-    url: "https://postoll.vercel.app",
+    url: "https://postoll.com",
     siteName: "Postoll",
     type: "website",
   },

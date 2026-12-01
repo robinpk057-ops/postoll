@@ -3,7 +3,7 @@ import { createClient as createServiceClient } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
 import { linkAccountToWorkflow } from "@/lib/account-guard";
 
-const SITE = process.env.NEXT_PUBLIC_SITE_URL || "https://postoll.vercel.app";
+const SITE = process.env.NEXT_PUBLIC_SITE_URL || "https://postoll.com";
 const GRAPH = "https://graph.facebook.com/v21.0";
 
 function parseState(rawState: string | null, fallbackUserId: string): {
@@ -50,7 +50,7 @@ export async function GET(req: NextRequest) {
   const appSecret = process.env.FACEBOOK_APP_SECRET;
   const redirectUri =
     process.env.FACEBOOK_REDIRECT_URI ||
-    "https://postoll.vercel.app/api/accounts/facebook/callback";
+    "https://postoll.com/api/accounts/facebook/callback";
 
   if (!appId || !appSecret) {
     return NextResponse.redirect(

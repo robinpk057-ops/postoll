@@ -4,7 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 const SITE = (
   process.env.NEXT_PUBLIC_SITE_URL ||
   process.env.NEXT_PUBLIC_APP_URL ||
-  "https://postoll.vercel.app"
+  "https://postoll.com"
 ).trim();
 
 export async function POST(req: NextRequest) {

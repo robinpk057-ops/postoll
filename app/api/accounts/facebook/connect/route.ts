@@ -32,7 +32,7 @@ export async function POST(req: NextRequest) {
   const appId = process.env.FACEBOOK_APP_ID;
   const redirectUri =
     process.env.FACEBOOK_REDIRECT_URI ||
-    "https://postoll.vercel.app/api/accounts/facebook/callback";
+    "https://postoll.com/api/accounts/facebook/callback";
 
   if (!appId) {
     return NextResponse.json(

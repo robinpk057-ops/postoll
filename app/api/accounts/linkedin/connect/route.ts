@@ -32,7 +32,7 @@ export async function POST(req: NextRequest) {
   const clientId = process.env.LINKEDIN_CLIENT_ID;
   const redirectUri =
     process.env.LINKEDIN_REDIRECT_URI ||
-    "https://postoll.vercel.app/api/accounts/linkedin/callback";
+    "https://postoll.com/api/accounts/linkedin/callback";
 
   if (!clientId) {
     return NextResponse.json(

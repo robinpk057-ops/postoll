@@ -4,7 +4,7 @@ import { SupabaseClient } from "@supabase/supabase-js";
 const DEFAULT_SITE =
   process.env.NEXT_PUBLIC_SITE_URL ||
   process.env.NEXT_PUBLIC_APP_URL ||
-  "https://postoll.vercel.app";
+  "https://postoll.com";
 
 export interface TikTokApprovalSettings {
   privacy_level: "PUBLIC_TO_EVERYONE" | "MUTUAL_FOLLOW_FRIENDS" | "FOLLOWER_OF_CREATOR" | "SELF_ONLY";
