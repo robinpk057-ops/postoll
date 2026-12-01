@@ -264,6 +264,8 @@ export default function AutomaticPostingPage() {
   const [postTime, setPostTime] = useState<string>("10:00");
   const [contentFormat, setContentFormat] = useState<"video" | "image">("video");
   const [outputLanguage, setOutputLanguage] = useState<string>("en");
+  const [selectedReelTone, setSelectedReelTone] = useState<string>("Warm & Friendly");
+  const [customReelTone, setCustomReelTone] = useState<string>("");
   const [targetMarket, setTargetMarket] = useState<string>("Global");
   const [userTimezone, setUserTimezone] = useState<string>(() => {
     try {
@@ -730,7 +732,10 @@ async function handleCombineClipsAndPublish(job: GeneratedJobItem) {
             duration_seconds: safeDuration,
             voice_config: {
               language: outputLanguage || "en",
-              preset: soundDialogueMode === "dialogue_and_sound" ? "energetic_creator" : "warm_clear",
+              preset:
+                selectedReelTone === "custom"
+                  ? customReelTone.trim() || "warm_clear"
+                  : selectedReelTone || (soundDialogueMode === "dialogue_and_sound" ? "energetic_creator" : "warm_clear"),
             },
             auto_publish: autoPublish,
             detailed_brief: {
@@ -739,6 +744,9 @@ async function handleCombineClipsAndPublish(job: GeneratedJobItem) {
               charactersAndTone:
                 [
                   audienceAndTone.trim(),
+                  contentFormat === "video"
+                    ? `Tone: ${selectedReelTone === "custom" ? customReelTone.trim() || "Warm & Friendly" : selectedReelTone}`
+                    : "",
                   creativeNotes.trim() ? `Creative notes: ${creativeNotes.trim()}` : "",
                   photoUsageRule.trim() ? `Image rule: ${photoUsageRule.trim()}` : "",
                   targetMarket.trim() ? `Target market: ${targetMarket.trim()}` : "",
@@ -1153,17 +1161,116 @@ async function handleCombineClipsAndPublish(job: GeneratedJobItem) {
 
                   <div className="space-y-2">
                     <label className="block text-sm font-medium text-neutral-100">
-                      Target Audience &amp; Tone
+                      {contentFormat === "video" ? "Target Audience" : "Target Audience & Tone"}
                     </label>
                     <input
                       type="text"
                       value={audienceAndTone}
                       onChange={(e) => setAudienceAndTone(e.target.value)}
-                      placeholder="e.g., Small business owners; clear and friendly"
+                      placeholder={
+                        contentFormat === "video"
+                          ? "e.g., Small business owners, skincare buyers, tech founders"
+                          : "e.g., Small business owners; clear and friendly"
+                      }
                       className={inputClass}
                     />
                   </div>
                 </div>
+
+                {contentFormat === "video" && (
+                  <div className="grid grid-cols-1 gap-4 rounded-2xl border border-white/15 bg-[#161616] p-4 sm:grid-cols-2">
+                    <div className="space-y-2">
+                      <label className="block text-sm font-medium text-neutral-100">
+                        Reel Language (AI Voice &amp; Script)
+                      </label>
+                      <select
+                        value={outputLanguage}
+                        onChange={(e) => setOutputLanguage(e.target.value)}
+                        className={inputClass}
+                      >
+                        {[
+                          { code: "en", label: "English" },
+                          { code: "es", label: "Spanish (Español)" },
+                          { code: "hi", label: "Hindi (हिन्दी)" },
+                          { code: "fr", label: "French (Français)" },
+                          { code: "de", label: "German (Deutsch)" },
+                          { code: "pt", label: "Portuguese (Português)" },
+                          { code: "ar", label: "Arabic (العربية)" },
+                          { code: "ja", label: "Japanese (日本語)" },
+                          { code: "ko", label: "Korean (한국어)" },
+                          { code: "zh", label: "Mandarin Chinese (中文)" },
+                          { code: "it", label: "Italian (Italiano)" },
+                          { code: "nl", label: "Dutch (Nederlands)" },
+                          { code: "tr", label: "Turkish (Türkçe)" },
+                          { code: "ta", label: "Tamil (தமிழ்)" },
+                          { code: "te", label: "Telugu (తెలుగు)" },
+                          { code: "bn", label: "Bengali (বাংলা)" },
+                          { code: "mr", label: "Marathi (मराठी)" },
+                          { code: "id", label: "Indonesian (Bahasa Indonesia)" },
+                          { code: "vi", label: "Vietnamese (Tiếng Việt)" },
+                          { code: "th", label: "Thai (ไทย)" },
+                        ].map((lang) => (
+                          <option key={lang.code} value={lang.code}>
+                            {lang.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="space-y-2">
+                      <label className="block text-sm font-medium text-neutral-100">
+                        Voice &amp; Delivery Tone
+                      </label>
+                      <div className="flex flex-wrap gap-2">
+                        {[
+                          "Warm & Friendly",
+                          "Energetic & Bold",
+                          "Calm & Clear",
+                          "Storytelling & Emotional",
+                          "Witty & Conversational",
+                          "Luxury & Refined",
+                        ].map((tone) => {
+                          const active = selectedReelTone === tone;
+                          return (
+                            <button
+                              key={tone}
+                              type="button"
+                              onClick={() => setSelectedReelTone(tone)}
+                              className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                                active
+                                  ? "border-[#7C5CFF] bg-[#7C5CFF] text-white"
+                                  : "border-white/20 bg-[#111111] text-neutral-200 hover:border-white/40"
+                              }`}
+                            >
+                              {tone}
+                            </button>
+                          );
+                        })}
+                        <button
+                          type="button"
+                          onClick={() => setSelectedReelTone("custom")}
+                          className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                            selectedReelTone === "custom"
+                              ? "border-[#7C5CFF] bg-[#7C5CFF] text-white"
+                              : "border-white/20 bg-[#111111] text-neutral-200 hover:border-white/40"
+                          }`}
+                        >
+                          + Custom
+                        </button>
+                      </div>
+
+                      {selectedReelTone === "custom" && (
+                        <input
+                          type="text"
+                          value={customReelTone}
+                          onChange={(e) => setCustomReelTone(e.target.value)}
+                          placeholder="e.g., Confident founder explaining a product demo"
+                          className={`${inputClass} mt-2`}
+                        />
+                      )}
+                    </div>
+                  </div>
+                )}
 
                 <div className="space-y-2">
                   <label className="block text-sm font-medium text-neutral-100">
@@ -1809,6 +1916,7 @@ async function handleCombineClipsAndPublish(job: GeneratedJobItem) {
     </AppShell>
   );
 }
+
 
 
 
