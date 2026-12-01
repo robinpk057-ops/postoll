@@ -12,6 +12,7 @@ import type {
   WorkflowDirectorSettings,
 } from "@/app/types/ai-director";
 import type { StoryboardPlan } from "@/app/api/ai-director/storyboard/route";
+import { buildManagerDirectorGuidance, superviseAndRepairStoryboard } from "@/lib/ai-director/production-manager";
 import {
   CREDIT_COSTS,
   checkAndDeductCredits,
@@ -304,7 +305,7 @@ function buildDailyPrompt(
       charactersAndTone: brief.charactersAndTone || "",
       voiceEnabled,
       captionsRequested: /caption|subtitle/i.test(`${brief.pacingAndCta || ""} ${brief.storyArcNotes || ""}`),
-      hasReferenceAssets: refAssets.length > 0,
+      hasReferenceAssets: refs.length > 0,
       pastLearnings: (settings.recent_angles || []).map((a) => `${a.hook}: ${a.angleSummary}`),
     }),
   ].join("\n");
