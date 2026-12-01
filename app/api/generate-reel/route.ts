@@ -641,6 +641,18 @@ export async function POST(request: NextRequest) {
     });
   } catch (error) {
     console.error("[Postoll] Generate reel error:", error);
+    try {
+      const { refundCredits } = await import("@/lib/billing/credits");
+      await refundCredits({
+        userId: auth.user.id,
+        amount: 2,
+        endpoint: "/api/generate-reel",
+        provider: "openrouter_video",
+        reason: error instanceof Error ? error.message : "Video generation failed",
+      });
+    } catch {
+      // Ignore refund helper failure
+    }
     return NextResponse.json(
       {
         success: false,

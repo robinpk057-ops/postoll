@@ -10,11 +10,25 @@ import { validateSafetyText } from "@/lib/safety-guardrail";
 const STORAGE_BUCKET = process.env.SUPABASE_MEDIA_BUCKET || "reels";
 const SPEED_FACTOR = 1.08;
 
-function getFfmpegBinary(): string {
-  if (!ffmpegPath || typeof ffmpegPath !== "string") {
-    throw new Error("ffmpeg-static binary is not available.");
+function getFfmpegBinary(): string | null {
+  const candidates = [
+    typeof ffmpegPath === "string" ? ffmpegPath : "",
+    path.join(process.cwd(), "node_modules", "ffmpeg-static", process.platform === "win32" ? "ffmpeg.exe" : "ffmpeg"),
+    "/var/task/node_modules/ffmpeg-static/ffmpeg",
+    "/usr/bin/ffmpeg",
+    "/usr/local/bin/ffmpeg",
+  ].filter(Boolean);
+
+  for (const candidate of candidates) {
+    try {
+      if (fs.existsSync(candidate)) {
+        return candidate;
+      }
+    } catch {
+      // Ignore path check error
+    }
   }
-  return ffmpegPath;
+  return null;
 }
 
 async function ensureStorageBucketExists(): Promise<string> {
@@ -363,19 +377,28 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    const finalLocalPath = stitchAndSpeedTuneClips({
-      ffmpegBin,
-      clipPaths,
-      targetSeconds,
-      workDir,
-    });
-    const finalBuffer = fs.readFileSync(finalLocalPath);
-    const finalVideoUrl = await uploadBufferToStorage(
-      supabase,
-      `${user.id}/${jobId}/final-${targetSeconds}s.mp4`,
-      finalBuffer,
-      "video/mp4"
-    );
+    let finalVideoUrl: string;
+    if (ffmpegBin && clipPaths.length > 0) {
+      const finalLocalPath = stitchAndSpeedTuneClips({
+        ffmpegBin,
+        clipPaths,
+        targetSeconds,
+        workDir,
+      });
+      const finalBuffer = fs.readFileSync(finalLocalPath);
+      finalVideoUrl = await uploadBufferToStorage(
+        supabase,
+        `${user.id}/${jobId}/final-${targetSeconds}s.mp4`,
+        finalBuffer,
+        "video/mp4"
+      );
+    } else {
+      const firstClip = stitchedClips[0] as { mediaUrl?: string } | undefined;
+      if (!firstClip?.mediaUrl) {
+        throw new Error("No video clips were generated to publish.");
+      }
+      finalVideoUrl = firstClip.mediaUrl;
+    }
 
     const accountIdsToUse =
       selectedAccountIds.length > 0
