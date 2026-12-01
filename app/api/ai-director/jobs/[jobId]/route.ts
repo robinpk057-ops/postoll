@@ -1,5 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
+import { createClient as createAdminClient } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
+
+function getAdminSupabase() {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !serviceKey) return null;
+  return createAdminClient(url, serviceKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+}
 
 export async function DELETE(
   _req: NextRequest,
@@ -21,7 +31,33 @@ export async function DELETE(
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const { error: delErr } = await supabase
+    const db = getAdminSupabase() || supabase;
+
+    // Fetch job first so we can also clean up any linked content row if needed
+    const { data: existingJob, error: fetchErr } = await db
+      .from("generation_jobs")
+      .select("id, user_id, output_post_id")
+      .eq("id", jobId)
+      .eq("user_id", user.id)
+      .maybeSingle();
+
+    if (fetchErr) {
+      return NextResponse.json({ error: fetchErr.message }, { status: 500 });
+    }
+
+    if (!existingJob) {
+      return NextResponse.json({ error: "Job not found" }, { status: 404 });
+    }
+
+    if (existingJob.output_post_id) {
+      await db
+        .from("content")
+        .delete()
+        .eq("id", existingJob.output_post_id)
+        .eq("user_id", user.id);
+    }
+
+    const { error: delErr } = await db
       .from("generation_jobs")
       .delete()
       .eq("id", jobId)
