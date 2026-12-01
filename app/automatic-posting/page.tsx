@@ -660,6 +660,9 @@ export default function AutomaticPostingPage() {
         });
 
         const uploadJson = await uploadRes.json().catch(() => ({}));
+        if (!uploadRes.ok) {
+          throw new Error(uploadJson?.error || "Failed to upload reference image.");
+        }
         const urls: string[] = Array.isArray(uploadJson?.urls)
           ? uploadJson.urls
           : Array.isArray(uploadJson?.items)
@@ -687,7 +690,7 @@ export default function AutomaticPostingPage() {
           settings: {
             content_format: "video",
             visual_style: activePlan.style,
-            audio_mode: "voiceover_music",
+            audio_mode: soundDialogueMode === "dialogue_and_sound" ? "voiceover_music" : soundDialogueMode === "sound_only" ? "music_only" : "mute",
             aspect_ratio: aspectRatio,
             duration_seconds: safeDuration,
             auto_publish: autoPublish,
@@ -765,7 +768,7 @@ export default function AutomaticPostingPage() {
           const runRes = await fetch("/api/ai-director/run-daily", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ workflowId, runDate: today }),
+            body: JSON.stringify({ workflowId, runDate: today, soundDialogueMode }),
           });
           const runJson = await runRes.json().catch(() => ({}));
           if (runRes.ok) {

@@ -1,4 +1,4 @@
-﻿import crypto from "crypto";
+import crypto from "crypto";
 import { NextResponse } from "next/server";
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
@@ -131,6 +131,12 @@ export async function POST(request: Request) {
 
     const uploadedPaths: string[] = [];
     const insertedContentIds: string[] = [];
+    const uploadedItems: Array<{
+      id: string;
+      image_url: string;
+      file_name: string;
+      content_type: string;
+    }> = [];
 
     try {
       for (const file of files) {
@@ -212,6 +218,7 @@ export async function POST(request: Request) {
         }
 
         insertedContentIds.push(contentRow.id);
+        uploadedItems.push({ id: contentRow.id, image_url: publicUrl, file_name: file.name, content_type: file.type || 'image/png' });
       }
     } catch (innerError) {
       if (insertedContentIds.length > 0) {
@@ -251,6 +258,8 @@ export async function POST(request: Request) {
     return NextResponse.json({
       success: true,
       contentIds: insertedContentIds,
+      urls: uploadedItems.map((item) => item.image_url),
+      items: uploadedItems,
     });
   } catch (error) {
     console.error("Upload content API error:", error);
