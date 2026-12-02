@@ -1,4 +1,5 @@
-﻿import { NextRequest, NextResponse } from "next/server";
+﻿import { reportProjectIncident } from "@/lib/watchdog/reportIncident";
+import { NextRequest, NextResponse } from "next/server";
 import Stripe from "stripe";
 import { createServiceRoleClient } from "@/lib/security/guards";
 import { claimWebhookEvent } from "@/lib/security/payments";
@@ -826,6 +827,16 @@ export async function POST(req: NextRequest) {
   } catch (err) {
     const message = err instanceof Error ? err.message : "Webhook processing error";
     console.error("[stripe-webhook] Error:", message);
+    await reportProjectIncident({
+      fingerprint: `stripe-webhook-error:${message.slice(0, 80)}`,
+      source: "watchdog_probe",
+      severity: "critical",
+      category: "billing_credits",
+      title: "Stripe Webhook Processing Error",
+      summary: message,
+      recommendedAction: "Inspect payment_webhook_events and Stripe webhook delivery logs.",
+      affectedRouteOrFeature: "/api/webhooks/stripe",
+    }).catch(() => {});
     if (adminDb) {
       await adminDb
         .from("payment_webhook_events")
@@ -836,3 +847,4 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }
+

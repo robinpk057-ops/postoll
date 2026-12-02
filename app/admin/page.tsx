@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
@@ -166,6 +166,68 @@ export default function AdminDashboardPage() {
   const [watchdogFilter, setWatchdogFilter] = useState<"all" | "open" | "acknowledged" | "resolved">("open");
   const [loadingWatchdog, setLoadingWatchdog] = useState(false);
   const [updatingIncidentId, setUpdatingIncidentId] = useState<string | null>(null);
+  const [notifSettings, setNotifSettings] = useState<{
+    emailEnabled: boolean;
+    alertEmail: string;
+    webhookUrl: string;
+    minSeverity: "info" | "warning" | "critical";
+    categories: Record<string, boolean>;
+  }>({
+    emailEnabled: true,
+    alertEmail: "",
+    webhookUrl: "",
+    minSeverity: "warning",
+    categories: {
+      ai_generation: true,
+      publishing: true,
+      oauth_token: true,
+      quota_limit: true,
+      billing_credits: true,
+      security: true,
+      frontend_route: true,
+    },
+  });
+  const [savingNotifSettings, setSavingNotifSettings] = useState(false);
+  const [testingNotifSettings, setTestingNotifSettings] = useState(false);
+  const [notifBanner, setNotifBanner] = useState<string | null>(null);
+
+  const loadNotificationSettings = useCallback(async () => {
+    try {
+      const res = await fetch("/api/admin/notification-settings", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data?.settings) setNotifSettings(data.settings);
+    } catch {
+      // Non-blocking settings fetch
+    }
+  }, []);
+
+  useEffect(() => {
+    loadNotificationSettings();
+  }, [loadNotificationSettings]);
+
+  const handleSaveNotificationSettings = useCallback(async () => {
+    setSavingNotifSettings(true);
+    setNotifBanner(null);
+    try {
+      const res = await fetch("/api/admin/notification-settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(notifSettings),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setNotifBanner(data?.error || "Failed to save notification settings.");
+      } else {
+        if (data?.settings) setNotifSettings(data.settings);
+        setNotifBanner("Project notification settings saved.");
+      }
+    } catch {
+      setNotifBanner("Network error while saving notification settings.");
+    } finally {
+      setSavingNotifSettings(false);
+    }
+  }, [notifSettings]);
 
   const loadWatchdog = useCallback(async () => {
     setLoadingWatchdog(true);
@@ -188,6 +250,31 @@ export default function AdminDashboardPage() {
 
   useEffect(() => {
     loadWatchdog();
+  }, [loadWatchdog]);
+
+
+  const handleSendTestNotification = useCallback(async () => {
+    setTestingNotifSettings(true);
+    setNotifBanner(null);
+    try {
+      const res = await fetch("/api/admin/notification-settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setNotifBanner(data?.error || "Test notification failed.");
+      } else {
+        setNotifBanner(
+          `Test alert sent (Email: ${data?.emailed ? "Delivered" : "Skipped"}, Webhook: ${data?.webhookSent ? "Delivered" : "Off/Skipped"}).`
+        );
+        await loadWatchdog();
+      }
+    } catch {
+      setNotifBanner("Network error sending test notification.");
+    } finally {
+      setTestingNotifSettings(false);
+    }
   }, [loadWatchdog]);
 
   const handleUpdateIncidentStatus = useCallback(
@@ -1063,6 +1150,132 @@ export default function AdminDashboardPage() {
       {/* TAB 5: CHAAR ESCALATIONS & WATCHDOG */}
       {activeTab === "watchdog" && (
         <section className="rounded-3xl border border-white/10 bg-[#0D0D10] p-6 sm:p-8 space-y-6">
+          <div className="rounded-2xl border border-white/10 bg-[#08080A] p-5 space-y-4">
+            <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+              <div>
+                <h3 className="text-base font-bold text-white">Project Notification Settings</h3>
+                <p className="text-xs text-neutral-400">
+                  Control email and webhook alerts for every issue across your project (AI generation, publishing, OAuth tokens, billing/webhooks, quotas, security, and frontend errors).
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={testingNotifSettings}
+                  onClick={handleSendTestNotification}
+                  className="rounded-full border border-white/15 bg-white/5 px-3.5 py-1.5 text-xs font-semibold text-neutral-200 hover:border-white/35 hover:text-white disabled:opacity-50"
+                >
+                  {testingNotifSettings ? "Sending..." : "Send Test Alert"}
+                </button>
+                <button
+                  type="button"
+                  disabled={savingNotifSettings}
+                  onClick={handleSaveNotificationSettings}
+                  className="rounded-full bg-[#7C5CFF] px-4 py-1.5 text-xs font-bold text-white hover:bg-[#6A48F5] disabled:opacity-50"
+                >
+                  {savingNotifSettings ? "Saving..." : "Save Settings"}
+                </button>
+              </div>
+            </div>
+
+            {notifBanner && (
+              <div className="rounded-xl border border-[#7C5CFF]/40 bg-[#7C5CFF]/10 px-3.5 py-2 text-xs text-[#C4B5FD]">
+                {notifBanner}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+              <div className="space-y-1">
+                <label className="text-[11px] font-semibold text-neutral-300">Alert Email Recipient</label>
+                <input
+                  type="email"
+                  value={notifSettings.alertEmail}
+                  onChange={(e) =>
+                    setNotifSettings((prev) => ({ ...prev, alertEmail: e.target.value }))
+                  }
+                  placeholder="you@yourdomain.com"
+                  className="w-full rounded-xl border border-white/15 bg-[#050505] px-3 py-2 text-xs text-white outline-none focus:border-[#7C5CFF]"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[11px] font-semibold text-neutral-300">
+                  Optional Discord / Slack Webhook ($0)
+                </label>
+                <input
+                  type="url"
+                  value={notifSettings.webhookUrl}
+                  onChange={(e) =>
+                    setNotifSettings((prev) => ({ ...prev, webhookUrl: e.target.value }))
+                  }
+                  placeholder="https://discord.com/api/webhooks/..."
+                  className="w-full rounded-xl border border-white/15 bg-[#050505] px-3 py-2 text-xs text-white outline-none focus:border-[#7C5CFF]"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[11px] font-semibold text-neutral-300">Minimum Alert Severity</label>
+                <select
+                  value={notifSettings.minSeverity}
+                  onChange={(e) =>
+                    setNotifSettings((prev) => ({
+                      ...prev,
+                      minSeverity: e.target.value as "info" | "warning" | "critical",
+                    }))
+                  }
+                  className="w-full rounded-xl border border-white/15 bg-[#050505] px-3 py-2 text-xs text-white outline-none focus:border-[#7C5CFF]"
+                >
+                  <option value="info">All Events (Info, Warning &amp; Critical)</option>
+                  <option value="warning">Warnings &amp; Critical Errors</option>
+                  <option value="critical">Critical Errors Only</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-white/15 bg-[#050505] px-3 py-1.5 text-xs font-semibold text-white">
+                <input
+                  type="checkbox"
+                  checked={notifSettings.emailEnabled}
+                  onChange={(e) =>
+                    setNotifSettings((prev) => ({ ...prev, emailEnabled: e.target.checked }))
+                  }
+                />
+                <span>Email Alerts Active</span>
+              </label>
+
+              {([
+                ["ai_generation", "AI & Media Generation"],
+                ["publishing", "Social Publishing"],
+                ["oauth_token", "Account OAuth Tokens"],
+                ["billing_credits", "Payments & Credits"],
+                ["quota_limit", "API & Credit Quotas"],
+                ["security", "Security & Webhooks"],
+                ["frontend_route", "Frontend Runtime Errors"],
+              ] as const).map(([catKey, catLabel]) => (
+                <label
+                  key={catKey}
+                  className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-white/10 bg-[#050505] px-3 py-1.5 text-xs text-neutral-200"
+                >
+                  <input
+                    type="checkbox"
+                    checked={notifSettings.categories[catKey] !== false}
+                    onChange={(e) =>
+                      setNotifSettings((prev) => ({
+                        ...prev,
+                        categories: {
+                          ...prev.categories,
+                          [catKey]: e.target.checked,
+                        },
+                      }))
+                    }
+                  />
+                  <span>{catLabel}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+
           <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
             <div>
               <h2 className="text-lg font-bold">Chaar Escalations &amp; Watchdog Alerts</h2>
@@ -1241,4 +1454,6 @@ export default function AdminDashboardPage() {
     </div>
   );
 }
+
+
 

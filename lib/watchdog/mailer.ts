@@ -24,10 +24,10 @@ export interface SendAlertResult {
 
 export async function sendWatchdogAlertEmail(
   incident: WatchdogIncidentDraft,
-  options?: { occurrenceCount?: number; idempotencyBucket?: string }
+  options?: { occurrenceCount?: number; idempotencyBucket?: string; toEmailOverride?: string }
 ): Promise<SendAlertResult> {
   const apiKey = process.env.RESEND_API_KEY?.trim();
-  const toEmail = process.env.WATCHDOG_ALERT_EMAIL?.trim();
+  const toEmail = options?.toEmailOverride?.trim() || process.env.WATCHDOG_ALERT_EMAIL?.trim();
   const fromEmail =
     process.env.WATCHDOG_FROM_EMAIL?.trim() || "Postoll Watchdog <onboarding@resend.dev>";
 
@@ -116,3 +116,4 @@ export async function sendWatchdogAlertEmail(
     };
   }
 }
+
