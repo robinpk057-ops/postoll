@@ -282,6 +282,17 @@ export default function AutomaticPostingPage() {
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [retryingRun, setRetryingRun] = useState<boolean>(false);
+  const [savedWorkflows, setSavedWorkflows] = useState<Array<Record<string, unknown>>>([]);
+  const [expandedJobId, setExpandedJobId] = useState<string | null>(null);
+  const [pauseModalJobId, setPauseModalJobId] = useState<string | null>(null);
+  const [pauseFeedbackText, setPauseFeedbackText] = useState<string>("");
+  const [pausingJobId, setPausingJobId] = useState<string | null>(null);
+  const [editingWorkflowId, setEditingWorkflowId] = useState<string | null>(null);
+  const [editWorkflowName, setEditWorkflowName] = useState<string>("");
+  const [editWorkflowConcept, setEditWorkflowConcept] = useState<string>("");
+  const [editWorkflowScript, setEditWorkflowScript] = useState<string>("");
+  const [editWorkflowTone, setEditWorkflowTone] = useState<string>("");
+  const [savingWorkflowEdit, setSavingWorkflowEdit] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [createdResult, setCreatedResult] = useState<{
     workflowId: string;
@@ -555,6 +566,114 @@ async function handleCombineClipsAndPublish(job: GeneratedJobItem) {
     }
   }
 
+    async function handleConfirmPauseJob(jobId: string) {
+    setError(null);
+    setPausingJobId(jobId);
+    try {
+      const res = await fetch(`/api/ai-director/jobs/${encodeURIComponent(jobId)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "pause",
+          feedback: pauseFeedbackText.trim(),
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(json?.error || "Failed to pause this content.");
+      }
+      setPauseModalJobId(null);
+      setPauseFeedbackText("");
+      await refreshAccountAndJobs();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to pause content.");
+    } finally {
+      setPausingJobId(null);
+    }
+  }
+
+  async function handleResumeJob(jobId: string) {
+    setError(null);
+    setPausingJobId(jobId);
+    try {
+      const res = await fetch(`/api/ai-director/jobs/${encodeURIComponent(jobId)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "resume" }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(json?.error || "Failed to resume this content.");
+      }
+      await refreshAccountAndJobs();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to resume content.");
+    } finally {
+      setPausingJobId(null);
+    }
+  }
+
+  function openWorkflowNextDayEditor(wf: Record<string, unknown>) {
+    const brief =
+      wf.detailed_brief && typeof wf.detailed_brief === "object"
+        ? (wf.detailed_brief as Record<string, unknown>)
+        : {};
+    const pending =
+      brief._pending_next_day && typeof brief._pending_next_day === "object"
+        ? ((brief._pending_next_day as { settings?: Record<string, unknown> }).settings || {})
+        : {};
+    const pendingBrief =
+      pending.detailed_brief && typeof pending.detailed_brief === "object"
+        ? (pending.detailed_brief as Record<string, unknown>)
+        : brief;
+
+    setEditingWorkflowId(String(wf.id || ""));
+    setEditWorkflowName(String(wf.name || ""));
+    setEditWorkflowConcept(String(pendingBrief.coreIdea || brief.coreIdea || ""));
+    setEditWorkflowScript(String(pendingBrief.storyArcNotes || brief.storyArcNotes || ""));
+    setEditWorkflowTone(String(pendingBrief.charactersAndTone || brief.charactersAndTone || ""));
+  }
+
+  async function handleSaveNextDayWorkflowEdit(wf: Record<string, unknown>) {
+    const wfId = String(wf.id || "");
+    if (!wfId) return;
+    setSavingWorkflowEdit(true);
+    setError(null);
+    try {
+      const currentBrief =
+        wf.detailed_brief && typeof wf.detailed_brief === "object"
+          ? (wf.detailed_brief as Record<string, unknown>)
+          : {};
+
+      const res = await fetch("/api/ai-director/workflow", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          workflowId: wfId,
+          applyFromNextDay: true,
+          settings: {
+            detailed_brief: {
+              ...currentBrief,
+              coreIdea: editWorkflowConcept.trim(),
+              storyArcNotes: editWorkflowScript.trim(),
+              charactersAndTone: editWorkflowTone.trim(),
+            },
+          },
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(json?.error || "Failed to schedule next-day workflow edit.");
+      }
+      setEditingWorkflowId(null);
+      await refreshAccountAndJobs();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to save workflow edit.");
+    } finally {
+      setSavingWorkflowEdit(false);
+    }
+  }
+
   async function handleRetryInitialRun() {
     if (!createdResult) return;
     setRetryingRun(true);
@@ -812,7 +931,16 @@ async function handleCombineClipsAndPublish(job: GeneratedJobItem) {
       let generatedStoryboard: StoryboardPreview | undefined;
       let createdJobId: string | undefined;
 
-      if (runFirstNow) {
+      const isNearTermSchedule = (() => {
+        const [hh, mm] = String(postTime || "10:00").split(":").map(Number);
+        if (Number.isNaN(hh) || Number.isNaN(mm)) return false;
+        const target = new Date();
+        target.setHours(hh, mm, 0, 0);
+        const diffMins = (target.getTime() - Date.now()) / 60_000;
+        return diffMins >= 0 && diffMins <= 25;
+      })();
+
+      if (runFirstNow || isNearTermSchedule) {
         const today = new Date().toISOString().slice(0, 10);
         for (let attempt = 1; attempt <= 3; attempt++) {
           setStatusMessage(
@@ -823,7 +951,14 @@ async function handleCombineClipsAndPublish(job: GeneratedJobItem) {
           const runRes = await fetch("/api/ai-director/run-daily", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ workflowId, runDate: today, soundDialogueMode, language: outputLanguage, timezone: userTimezone }),
+            body: JSON.stringify({
+              workflowId,
+              runDate: today,
+              soundDialogueMode,
+              language: outputLanguage,
+              timezone: userTimezone,
+              fastTrack: isNearTermSchedule,
+            }),
           });
           const runJson = await runRes.json().catch(() => ({}));
           if (runRes.ok) {
@@ -1468,7 +1603,7 @@ async function handleCombineClipsAndPublish(job: GeneratedJobItem) {
                     Posting Schedule, Target Accounts &amp; Specifications
                   </h2>
                   <p className="text-sm text-neutral-300">
-                    Content pre-generates 7–8 hours ahead with automatic retry on errors. Select target accounts, framing, and duration (15s or 30s).
+                    Scheduled time ({postTime}): ~10m fast-track for newly created near-term slots; otherwise starts at T-8h, ready in card by T-4h, and approval alert at T-1h.
                   </p>
                 </div>
 
@@ -1758,6 +1893,172 @@ async function handleCombineClipsAndPublish(job: GeneratedJobItem) {
           </div>
         )}
 
+        {/* Animated Live Generation Card when creating/running */}
+        {(submitting || retryingRun || recentJobs.some((j) => ["scripting", "generating", "rendering", "stitching"].includes(String(j.status || "").toLowerCase()))) && (
+          <div className="space-y-4 rounded-2xl border border-[#7C5CFF]/50 bg-[#12111C] p-6 shadow-lg">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <span className="inline-block h-3.5 w-3.5 animate-ping rounded-full bg-[#7C5CFF]" />
+                <div>
+                  <h2 className="text-base font-bold text-white">
+                    {contentFormat === "image"
+                      ? "AI Production Manager Generating Static Post..."
+                      : "AI Production Manager Generating & Combining Video..."}
+                  </h2>
+                  <p className="text-xs text-neutral-300">
+                    {statusMessage ||
+                      "Coordinating connected creative apps in real time until final media is ready..."}
+                  </p>
+                </div>
+              </div>
+              <span className="rounded-full border border-[#7C5CFF]/40 bg-[#7C5CFF]/15 px-3 py-1 text-xs font-semibold text-[#C4B5FD]">
+                Scheduled: {postTime} ({userTimezone})
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+              {[
+                { app: "AI Director & Manager", state: "Planning & QA" },
+                {
+                  app: contentFormat === "image" ? "Static Visual Engine" : "Clip & Scene Engine",
+                  state: "Rendering Assets",
+                },
+                {
+                  app: contentFormat === "image" ? "Caption & Layout" : "Voice & Video Stitcher",
+                  state: "Assembling Output",
+                },
+                {
+                  app: `Target Channels (${selectedAccountIds.length || connectedAccounts.length || 0})`,
+                  state: autoPublish ? "Auto-Post Queue" : "Approval Queue",
+                },
+              ].map((node, idx) => (
+                <div
+                  key={idx}
+                  className="animate-pulse rounded-xl border border-white/15 bg-[#171722] p-3 text-xs"
+                >
+                  <div className="font-semibold text-white">{node.app}</div>
+                  <div className="mt-1 text-[11px] text-[#C4B5FD]">{node.state}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Saved Workflows Section with Next-Day-Onwards Editing */}
+        {savedWorkflows.length > 0 && (
+          <div className="space-y-3 rounded-2xl border border-white/15 bg-[#111111] p-6">
+            <div className="space-y-1">
+              <h2 className="text-lg font-bold text-white">Active Workflows</h2>
+              <p className="text-xs text-neutral-300">
+                Click any workflow card to edit details. Edits apply automatically from the next day onwards without changing today&apos;s active run.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              {savedWorkflows.map((wf) => {
+                const wfId = String(wf.id || "");
+                const brief =
+                  wf.detailed_brief && typeof wf.detailed_brief === "object"
+                    ? (wf.detailed_brief as Record<string, unknown>)
+                    : {};
+                const pendingNext =
+                  brief._pending_next_day && typeof brief._pending_next_day === "object"
+                    ? (brief._pending_next_day as { effectiveDate?: string })
+                    : null;
+                const isEditingWf = editingWorkflowId === wfId;
+
+                return (
+                  <div
+                    key={wfId}
+                    className="space-y-3 rounded-xl border border-white/15 bg-[#161616] p-4"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="text-sm font-bold text-white">
+                          {String(wf.name || "Untitled Workflow")}
+                        </div>
+                        <div className="mt-0.5 text-xs text-neutral-400">
+                          Format:{" "}
+                          <strong className="text-neutral-200">
+                            {String(wf.content_format || "video") === "image"
+                              ? "Static Image"
+                              : "Reel / Video"}
+                          </strong>{" "}
+                          · Time: <strong className="text-neutral-200">{postTime}</strong>
+                          {pendingNext?.effectiveDate ? (
+                            <span className="ml-2 rounded-full bg-[#7C5CFF]/20 px-2 py-0.5 text-[11px] font-semibold text-[#C4B5FD]">
+                              Next-day edit from {pendingNext.effectiveDate}
+                            </span>
+                          ) : null}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          isEditingWf ? setEditingWorkflowId(null) : openWorkflowNextDayEditor(wf)
+                        }
+                        className="rounded-lg border border-white/20 bg-[#111111] px-3 py-1.5 text-xs font-semibold text-white hover:border-[#7C5CFF]"
+                      >
+                        {isEditingWf ? "Close" : "Edit (Next Day Onwards)"}
+                      </button>
+                    </div>
+
+                    <p className="line-clamp-2 text-xs text-neutral-300">
+                      {String(brief.coreIdea || brief.storyArcNotes || "Automated content workflow")}
+                    </p>
+
+                    {isEditingWf && (
+                      <div className="space-y-2.5 border-t border-white/10 pt-3 text-xs">
+                        <div className="text-[11px] font-semibold text-[#C4B5FD]">
+                          Changes saved here apply from tomorrow onwards (today&apos;s post stays untouched).
+                        </div>
+                        <input
+                          type="text"
+                          value={editWorkflowConcept}
+                          onChange={(e) => setEditWorkflowConcept(e.target.value)}
+                          placeholder="Core topic / objective for upcoming days..."
+                          className={inputClass}
+                        />
+                        <input
+                          type="text"
+                          value={editWorkflowTone}
+                          onChange={(e) => setEditWorkflowTone(e.target.value)}
+                          placeholder="Audience & tone / delivery style..."
+                          className={inputClass}
+                        />
+                        <textarea
+                          rows={2}
+                          value={editWorkflowScript}
+                          onChange={(e) => setEditWorkflowScript(e.target.value)}
+                          placeholder="Updated script or visual prompt from next day onwards..."
+                          className={inputClass}
+                        />
+                        <div className="flex justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setEditingWorkflowId(null)}
+                            className="rounded-lg border border-white/15 px-3 py-1.5 text-neutral-300"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            disabled={savingWorkflowEdit}
+                            onClick={() => handleSaveNextDayWorkflowEdit(wf)}
+                            className="rounded-lg bg-[#7C5CFF] px-3.5 py-1.5 font-bold text-white hover:bg-[#6A48F5] disabled:opacity-50"
+                          >
+                            {savingWorkflowEdit ? "Saving..." : "Apply From Next Day Onwards"}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {/* Generated Content, Clip-by-Clip Editor, Single-Clip Regeneration & Final Stitch/Publish */}
         {recentJobs.length > 0 && (
           <div className="space-y-4 rounded-2xl border border-white/15 bg-[#111111] p-6">
@@ -1766,42 +2067,105 @@ async function handleCombineClipsAndPublish(job: GeneratedJobItem) {
                 Generated Content &amp; Clip Studio
               </h2>
               <p className="text-xs text-neutral-300">
-                View individual clips separately, edit and regenerate a single clip (1 credit), or combine all clips and publish to your selected accounts.
+                Click any card to inspect clips, script used, scheduled posting time, and connected accounts. Pause any single item with feedback for future runs—posted items remain visible here.
               </p>
             </div>
 
             <div className="space-y-5">
               {recentJobs.map((job) => {
+                const sbObj =
+                  job.storyboard_json && typeof job.storyboard_json === "object"
+                    ? (job.storyboard_json as Record<string, unknown>)
+                    : {};
                 const scenes = Array.isArray(job.storyboard_json?.scenes)
                   ? job.storyboard_json!.scenes!
                   : [];
+                const isGenerating = ["scripting", "generating", "rendering", "stitching"].includes(
+                  String(job.status || "").toLowerCase()
+                );
+                const isPaused =
+                  job.status === "paused" || Boolean(sbObj.paused);
+                const isPosted =
+                  ["published", "posted"].includes(String(job.status || "").toLowerCase()) ||
+                  Boolean(sbObj.published_at);
+                const isExpanded = expandedJobId === job.id;
+                const combinedMediaUrl =
+                  job.final_video_url ||
+                  (typeof sbObj.final_video_url === "string" ? sbObj.final_video_url : "") ||
+                  (typeof sbObj.image_url === "string" ? sbObj.image_url : "");
+                const jobFormat = String(sbObj.content_format || contentFormat);
+
                 return (
                   <div
                     key={job.id}
-                    className="space-y-4 rounded-xl border border-white/15 bg-[#161616] p-4"
+                    onClick={() => setExpandedJobId(isExpanded ? null : job.id)}
+                    className={`cursor-pointer space-y-4 rounded-xl border p-4 transition-colors ${
+                      isPaused
+                        ? "border-amber-400/40 bg-amber-950/15"
+                        : isGenerating
+                          ? "border-[#7C5CFF]/60 bg-[#161524]"
+                          : "border-white/15 bg-[#161616] hover:border-white/30"
+                    }`}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
-                        <div className="text-sm font-semibold text-white">
-                          {job.storyboard_json?.hook || `Run ${job.run_date}`}
+                        <div className="flex items-center gap-2">
+                          {isGenerating && (
+                            <span className="inline-block h-2.5 w-2.5 animate-ping rounded-full bg-[#7C5CFF]" />
+                          )}
+                          <span className="text-sm font-semibold text-white">
+                            {job.storyboard_json?.hook || `Run ${job.run_date}`}
+                          </span>
                         </div>
-                        <div className="text-xs text-neutral-400">
-                          Status: <strong className="text-neutral-200">{job.status}</strong> ·
-                          Approval:{" "}
+                        <div className="mt-1 text-xs text-neutral-400">
+                          Status:{" "}
+                          <strong className="text-neutral-200">
+                            {isPaused ? "paused (won't post)" : isPosted ? "posted" : job.status}
+                          </strong>{" "}
+                          · Approval:{" "}
                           <strong className="text-neutral-200">{job.approval_status}</strong> ·
                           Format:{" "}
                           <strong className="text-neutral-200">
-                            {String((job.storyboard_json as Record<string, unknown> | null)?.content_format || contentFormat) === "image"
-                              ? "Static Image"
-                              : "Reel / Video"}
+                            {jobFormat === "image" ? "Static Image" : "Reel / Video"}
                           </strong>{" "}
-                          ·
-                          Credits charged: {job.credits_charged}
+                          · Schedule:{" "}
+                          <strong className="text-neutral-200">
+                            {job.run_date} at {postTime}
+                          </strong>{" "}
+                          · Credits: {job.credits_charged}
                           {job.credits_refunded ? " (Refunded)" : ""}
                         </div>
                       </div>
 
-                                            <div className="flex items-center gap-2">
+                      <div
+                        className="flex flex-wrap items-center gap-2"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {!isPosted && (
+                          isPaused ? (
+                            <button
+                              type="button"
+                              disabled={pausingJobId === job.id}
+                              onClick={() => handleResumeJob(job.id)}
+                              className="rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-3 py-2 text-xs font-bold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
+                            >
+                              {pausingJobId === job.id ? "Resuming..." : "Resume Content"}
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={pausingJobId === job.id}
+                              onClick={() => {
+                                setPauseModalJobId(job.id);
+                                setPauseFeedbackText("");
+                              }}
+                              className="rounded-xl border border-amber-400/40 bg-amber-500/10 px-3 py-2 text-xs font-bold text-amber-200 hover:bg-amber-500/20 disabled:opacity-50"
+                            >
+                              Pause Content
+                            </button>
+                          )
+                        )}
+
                         <button
                           type="button"
                           disabled={deletingJobId === job.id}
@@ -1810,7 +2174,8 @@ async function handleCombineClipsAndPublish(job: GeneratedJobItem) {
                         >
                           {deletingJobId === job.id ? "Deleting..." : "Delete Script"}
                         </button>
-                        {job.status === "completed" && (
+
+                        {job.status === "completed" && !isPaused && (
                           <button
                             type="button"
                             disabled={stitchingJobId === job.id}
@@ -1825,14 +2190,121 @@ async function handleCombineClipsAndPublish(job: GeneratedJobItem) {
                       </div>
                     </div>
 
+                    {isGenerating && (
+                      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[#7C5CFF]/30 bg-[#11111b] px-3 py-2 text-xs text-[#C4B5FD]">
+                        <span className="animate-pulse">●</span>
+                        <span>
+                          Connected apps active: AI Director → Media Generator → Stitcher → Connected Accounts
+                        </span>
+                      </div>
+                    )}
+
+                    {combinedMediaUrl && !isGenerating && (
+                      <div className="overflow-hidden rounded-xl border border-white/15 bg-[#111111] p-3">
+                        <div className="mb-2 text-xs font-semibold text-white">
+                          {isPosted ? "Published Final Output" : "Combined Final Output"}
+                        </div>
+                        {jobFormat === "image" ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={combinedMediaUrl}
+                            alt="Generated content preview"
+                            className="max-h-80 rounded-lg object-contain"
+                          />
+                        ) : (
+                          <video
+                            src={combinedMediaUrl}
+                            controls
+                            className="max-h-80 w-full rounded-lg bg-black"
+                          />
+                        )}
+                      </div>
+                    )}
+
+                    {pauseModalJobId === job.id && (
+                      <div
+                        className="space-y-3 rounded-xl border border-amber-400/40 bg-[#1B1710] p-3.5 text-xs"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="font-bold text-amber-200">
+                          Confirm Pause — Do you want to pause this specific content from posting?
+                        </div>
+                        <p className="text-neutral-300">
+                          Optional feedback or improvement suggestion below will be saved by our Production Manager and applied from the next generation onwards:
+                        </p>
+                        <textarea
+                          rows={2}
+                          value={pauseFeedbackText}
+                          onChange={(e) => setPauseFeedbackText(e.target.value)}
+                          placeholder="e.g., Make the opening hook shorter and use a calmer voice on future posts..."
+                          className={inputClass}
+                        />
+                        <div className="flex justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPauseModalJobId(null);
+                              setPauseFeedbackText("");
+                            }}
+                            className="rounded-lg border border-white/20 px-3 py-1.5 text-neutral-200"
+                          >
+                            Keep Active
+                          </button>
+                          <button
+                            type="button"
+                            disabled={pausingJobId === job.id}
+                            onClick={() => handleConfirmPauseJob(job.id)}
+                            className="rounded-lg bg-amber-500 px-3.5 py-1.5 font-bold text-black hover:bg-amber-400 disabled:opacity-50"
+                          >
+                            {pausingJobId === job.id ? "Pausing..." : "Confirm Pause & Save Feedback"}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
                     {job.storyboard_json?.caption && (
                       <p className="rounded-lg border border-white/10 bg-[#111111] p-3 text-xs text-neutral-200">
                         {job.storyboard_json.caption}
                       </p>
                     )}
 
+                    {isExpanded && (
+                      <div className="space-y-2 rounded-xl border border-white/10 bg-[#111111] p-3.5 text-xs text-neutral-300">
+                        <div className="font-semibold text-white">
+                          Content Details, Schedule &amp; Connected Accounts
+                        </div>
+                        <div>
+                          <strong className="text-neutral-100">Scheduled Time:</strong>{" "}
+                          {job.run_date} · {postTime} ({userTimezone})
+                        </div>
+                        <div>
+                          <strong className="text-neutral-100">Connected Target Accounts:</strong>{" "}
+                          {(job.target_account_ids && job.target_account_ids.length > 0
+                            ? job.target_account_ids
+                            : selectedAccountIds
+                          ).length > 0
+                            ? connectedAccounts
+                                .filter((a) =>
+                                  (job.target_account_ids && job.target_account_ids.length > 0
+                                    ? job.target_account_ids
+                                    : selectedAccountIds
+                                  ).includes(a.id)
+                                )
+                                .map((a) => `${a.platform}: ${a.account_name || a.account_id || a.id}`)
+                                .join(", ") || "Default connected accounts"
+                            : "None selected"}
+                        </div>
+                        {typeof sbObj.pause_feedback === "string" && sbObj.pause_feedback ? (
+                          <div className="text-amber-200">
+                            <strong className="text-amber-100">Saved Feedback for Next Runs:</strong>{" "}
+                            {sbObj.pause_feedback}
+                          </div>
+                        ) : null}
+                      </div>
+                    )}
+
                     {scenes.length > 0 && (
-                      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                      <div className="grid grid-cols-1 gap-3 md:grid-cols-2" onClick={(e) => e.stopPropagation()}>
                         {scenes.map((scene, idx) => {
                           const isEditing =
                             editingJobId === job.id && editingSceneIndex === idx;
@@ -1920,6 +2392,8 @@ async function handleCombineClipsAndPublish(job: GeneratedJobItem) {
     </AppShell>
   );
 }
+
+
 
 
 

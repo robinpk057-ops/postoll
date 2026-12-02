@@ -27,6 +27,7 @@ export async function PATCH(req: NextRequest) {
     const body = await req.json();
     const workflowId: string | undefined = body?.workflowId;
     const settings: Partial<WorkflowDirectorSettings> | undefined = body?.settings;
+    const applyFromNextDay: boolean = Boolean(body?.applyFromNextDay);
 
     if (!workflowId || !settings) {
       return NextResponse.json(
@@ -70,6 +71,57 @@ export async function PATCH(req: NextRequest) {
     }
     if (settings.recent_angles !== undefined) {
       updatePayload.recent_angles = settings.recent_angles;
+    }
+
+    if (applyFromNextDay) {
+      const { data: currentWf, error: fetchWfErr } = await supabase
+        .from("workflows")
+        .select("*")
+        .eq("id", workflowId)
+        .single();
+
+      if (fetchWfErr || !currentWf) {
+        return NextResponse.json(
+          { error: fetchWfErr?.message || "Workflow not found." },
+          { status: 404 }
+        );
+      }
+
+      const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000)
+        .toISOString()
+        .slice(0, 10);
+
+      const currentBrief =
+        currentWf.detailed_brief && typeof currentWf.detailed_brief === "object"
+          ? (currentWf.detailed_brief as Record<string, unknown>)
+          : {};
+
+      const nextBrief = {
+        ...currentBrief,
+        _pending_next_day: {
+          effectiveDate: tomorrow,
+          updatedAt: new Date().toISOString(),
+          settings: updatePayload,
+        },
+      };
+
+      const { data: queuedWf, error: queueErr } = await supabase
+        .from("workflows")
+        .update({ detailed_brief: nextBrief })
+        .eq("id", workflowId)
+        .select("*")
+        .single();
+
+      if (queueErr) {
+        return NextResponse.json({ error: queueErr.message }, { status: 400 });
+      }
+
+      return NextResponse.json({
+        ok: true,
+        effectiveFromNextDay: true,
+        effectiveDate: tomorrow,
+        workflow: queuedWf,
+      });
     }
 
     const { data, error } = await supabase
@@ -157,3 +209,4 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }
+

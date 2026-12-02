@@ -600,6 +600,47 @@ export async function POST(req: NextRequest) {
       jobId = insertedJob.id;
     }
 
+    // Promote any queued "next day onwards" edits once runDate reaches effectiveDate
+    const rawBrief =
+      workflow.detailed_brief && typeof workflow.detailed_brief === "object"
+        ? (workflow.detailed_brief as Record<string, unknown>)
+        : null;
+    const pendingNextDay =
+      rawBrief?._pending_next_day && typeof rawBrief._pending_next_day === "object"
+        ? (rawBrief._pending_next_day as {
+            effectiveDate?: string;
+            settings?: Record<string, unknown>;
+          })
+        : null;
+
+    if (
+      pendingNextDay?.effectiveDate &&
+      pendingNextDay?.settings &&
+      runDate >= pendingNextDay.effectiveDate
+    ) {
+      const promotedFields: Record<string, unknown> = {
+        ...pendingNextDay.settings,
+      };
+      const cleanBrief: Record<string, unknown> = {
+        ...(typeof promotedFields.detailed_brief === "object" && promotedFields.detailed_brief
+          ? (promotedFields.detailed_brief as Record<string, unknown>)
+          : rawBrief || {}),
+      };
+      delete cleanBrief._pending_next_day;
+      promotedFields.detailed_brief = cleanBrief;
+
+      const { data: promotedWf } = await supabase
+        .from("workflows")
+        .update(promotedFields)
+        .eq("id", workflowId)
+        .select("*")
+        .single();
+
+      if (promotedWf) {
+        Object.assign(workflow, promotedWf);
+      }
+    }
+
     const settings: WorkflowDirectorSettings = {
       id: workflow.id,
       content_format: (() => {
@@ -847,6 +888,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }
+
 
 
 
