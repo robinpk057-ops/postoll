@@ -1,4 +1,5 @@
-﻿import {
+﻿import { reportProjectIncident } from "@/lib/watchdog/reportIncident";
+import {
   assertGeminiResponseSafe,
   STRICT_GEMINI_SAFETY_SETTINGS,
 } from "@/lib/safety-guardrail";
@@ -885,9 +886,22 @@ export async function POST(req: NextRequest) {
         .eq("id", jobId);
     }
 
+    await reportProjectIncident({
+      fingerprint: `run-daily-error:${message.slice(0, 80)}`,
+      source: "watchdog_probe",
+      severity: "critical",
+      category: "ai_generation",
+      title: "AI Director Daily Generation Failed",
+      summary: message,
+      recommendedAction: "Inspect generation_jobs error_message and provider API status.",
+      affectedRouteOrFeature: "/api/ai-director/run-daily",
+      affectedUserId: deductedUserId ?? null,
+    }).catch(() => {});
+
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }
+
 
 
 

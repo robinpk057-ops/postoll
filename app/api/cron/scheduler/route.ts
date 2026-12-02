@@ -1,4 +1,5 @@
-﻿import { NextResponse } from "next/server";
+﻿import { reportProjectIncident } from "@/lib/watchdog/reportIncident";
+import { NextResponse } from "next/server";
 import {
   createClient as createSupabaseClient,
   SupabaseClient,
@@ -1386,4 +1387,36 @@ async function insertRun(
   if (error) {
     console.error("Failed to insert workflow_schedule_run:", error);
   }
+
+  if (run.status === "failed") {
+    const runRecord = run as unknown as Record<string, unknown>;
+    const platformName =
+      typeof runRecord.platform === "string" && runRecord.platform.trim()
+        ? runRecord.platform.trim()
+        : "Social";
+    const affectedUserId =
+      typeof runRecord.user_id === "string" && runRecord.user_id.trim()
+        ? runRecord.user_id.trim()
+        : null;
+    const errMsg =
+      typeof runRecord.error_message === "string" && runRecord.error_message.trim()
+        ? runRecord.error_message.trim()
+        : "Scheduled social post failed.";
+    const isOAuth = /token|oauth|expired|reconnect|unauthorized|permission/i.test(errMsg);
+    await reportProjectIncident({
+      fingerprint: `scheduler-publish-failed:${platformName}:${errMsg.slice(0, 70)}`,
+      source: "watchdog_probe",
+      severity: isOAuth ? "warning" : "critical",
+      category: isOAuth ? "oauth_token" : "publishing",
+      title: `Scheduled ${platformName} Publish Failed`,
+      summary: errMsg,
+      recommendedAction: isOAuth
+        ? "Prompt user to reconnect their social account token."
+        : "Check media URL accessibility and platform publish API response.",
+      affectedRouteOrFeature: "/api/cron/scheduler",
+      affectedUserId,
+    }).catch(() => {});
+  }
 }
+
+

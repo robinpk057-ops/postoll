@@ -1,4 +1,6 @@
-﻿import { NextRequest, NextResponse } from "next/server";
+﻿import { dispatchApprovalEmail } from "@/lib/approval";
+import { reportProjectIncident } from "@/lib/watchdog/reportIncident";
+import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 
 const PRE_GEN_LEAD_HOURS = 8;
@@ -101,6 +103,26 @@ export async function GET(req: NextRequest) {
               ? (existing.storyboard_json as Record<string, unknown>)
               : {};
           if (!sb.approval_notified_at) {
+            const { data: contentRow } = await supabase
+              .from("content")
+              .select("id, user_id, title, caption, media_url")
+              .eq("generation_job_id", existing.id)
+              .maybeSingle();
+
+            if (contentRow?.id && contentRow?.user_id) {
+              await dispatchApprovalEmail({
+                supabaseAdmin: supabase,
+                contentId: contentRow.id,
+                userId: contentRow.user_id,
+                title: contentRow.title,
+                caption: contentRow.caption,
+                previewUrl: contentRow.media_url,
+                siteUrl: origin,
+              }).catch((err) => {
+                console.error("[pre-generate] dispatchApprovalEmail error:", err);
+              });
+            }
+
             await supabase
               .from("generation_jobs")
               .update({
@@ -156,3 +178,4 @@ export async function GET(req: NextRequest) {
     triggeredSlotIds: triggered,
   });
 }
+
