@@ -284,6 +284,7 @@ export default function AutomaticPostingPage() {
   const [retryingRun, setRetryingRun] = useState<boolean>(false);
   const [savedWorkflows, setSavedWorkflows] = useState<Array<Record<string, unknown>>>([]);
   const [expandedJobId, setExpandedJobId] = useState<string | null>(null);
+  const [expandedPastMonths, setExpandedPastMonths] = useState<Record<string, boolean>>({});
   const [pauseModalJobId, setPauseModalJobId] = useState<string | null>(null);
   const [pauseFeedbackText, setPauseFeedbackText] = useState<string>("");
   const [pausingJobId, setPausingJobId] = useState<string | null>(null);
@@ -2059,104 +2060,224 @@ async function handleCombineClipsAndPublish(job: GeneratedJobItem) {
           </div>
         )}
 
-        {/* Generated Content, Clip-by-Clip Editor, Single-Clip Regeneration & Final Stitch/Publish */}
-        {recentJobs.length > 0 && (
-          <div className="space-y-4 rounded-2xl border border-white/15 bg-[#111111] p-6">
-            <div className="space-y-1">
-              <h2 className="text-xl font-bold text-white">
-                Generated Content &amp; Clip Studio
-              </h2>
-              <p className="text-xs text-neutral-300">
-                Click any card to inspect clips, script used, scheduled posting time, and connected accounts. Pause any single item with feedback for future runs—posted items remain visible here.
-              </p>
-            </div>
+        {/* Current Month Content Cards + Collapsible Past-Month Archive + Detail Modal */}
+        {recentJobs.length > 0 && (() => {
+          const currentMonthKey = new Date().toISOString().slice(0, 7);
+          const currentMonthJobs = recentJobs.filter((j) =>
+            String(j.run_date || j.created_at || "").startsWith(currentMonthKey)
+          );
+          const displayCurrentJobs =
+            currentMonthJobs.length > 0 ? currentMonthJobs : recentJobs.slice(0, 4);
 
-            <div className="space-y-5">
-              {recentJobs.map((job) => {
-                const sbObj =
-                  job.storyboard_json && typeof job.storyboard_json === "object"
-                    ? (job.storyboard_json as Record<string, unknown>)
-                    : {};
-                const scenes = Array.isArray(job.storyboard_json?.scenes)
-                  ? job.storyboard_json!.scenes!
-                  : [];
-                const isGenerating = ["scripting", "generating", "rendering", "stitching"].includes(
-                  String(job.status || "").toLowerCase()
-                );
-                const isPaused =
-                  job.status === "paused" || Boolean(sbObj.paused);
-                const isPosted =
-                  ["published", "posted"].includes(String(job.status || "").toLowerCase()) ||
-                  Boolean(sbObj.published_at);
-                const isExpanded = expandedJobId === job.id;
-                const combinedMediaUrl =
-                  job.final_video_url ||
-                  (typeof sbObj.final_video_url === "string" ? sbObj.final_video_url : "") ||
-                  (typeof sbObj.image_url === "string" ? sbObj.image_url : "");
-                const jobFormat = String(sbObj.content_format || contentFormat);
+          const pastMap = new Map<string, GeneratedJobItem[]>();
+          for (const j of recentJobs) {
+            const mKey = String(j.run_date || j.created_at || "").slice(0, 7);
+            if (mKey && mKey < currentMonthKey) {
+              const arr = pastMap.get(mKey) || [];
+              arr.push(j);
+              pastMap.set(mKey, arr);
+            }
+          }
+          const pastMonths = Array.from(pastMap.entries()).sort((a, b) =>
+            b[0].localeCompare(a[0])
+          );
 
-                return (
-                  <div
-                    key={job.id}
-                    onClick={() => setExpandedJobId(isExpanded ? null : job.id)}
-                    className={`cursor-pointer space-y-4 rounded-xl border p-4 transition-colors ${
+          const selectedJob =
+            recentJobs.find((j) => j.id === expandedJobId) || null;
+          const selectedSb =
+            selectedJob?.storyboard_json && typeof selectedJob.storyboard_json === "object"
+              ? (selectedJob.storyboard_json as Record<string, unknown>)
+              : {};
+          const selectedScenes = Array.isArray(selectedJob?.storyboard_json?.scenes)
+            ? selectedJob!.storyboard_json!.scenes!
+            : [];
+
+          const renderCard = (job: GeneratedJobItem) => {
+            const sbObj =
+              job.storyboard_json && typeof job.storyboard_json === "object"
+                ? (job.storyboard_json as Record<string, unknown>)
+                : {};
+            const isGenerating = [
+              "scripting",
+              "generating",
+              "rendering",
+              "stitching",
+            ].includes(String(job.status || "").toLowerCase());
+            const isPaused = job.status === "paused" || Boolean(sbObj.paused);
+            const isPosted =
+              ["published", "posted"].includes(String(job.status || "").toLowerCase()) ||
+              Boolean(sbObj.published_at);
+            const mediaUrl =
+              job.final_video_url ||
+              (typeof sbObj.final_video_url === "string" ? sbObj.final_video_url : "") ||
+              (typeof sbObj.image_url === "string" ? sbObj.image_url : "");
+            const jobFormat = String(sbObj.content_format || contentFormat);
+
+            return (
+              <div
+                key={job.id}
+                onClick={() => {
+                  if (isGenerating) return;
+                  setExpandedJobId(job.id);
+                }}
+                className={`overflow-hidden rounded-2xl border bg-[#161616] transition-colors ${
+                  isGenerating
+                    ? "cursor-default border-[#7C5CFF]/60"
+                    : "cursor-pointer border-white/15 hover:border-[#7C5CFF]"
+                }`}
+              >
+                <div className="relative aspect-[9/16] max-h-64 w-full bg-[#101015]">
+                  {isGenerating ? (
+                    <div className="flex h-full w-full flex-col items-center justify-center gap-3 p-4 text-center">
+                      <span className="inline-block h-4 w-4 animate-ping rounded-full bg-[#7C5CFF]" />
+                      <div className="text-xs font-bold text-white">
+                        Postoll generating content...
+                      </div>
+                      <div className="animate-pulse text-[11px] text-[#C4B5FD]">
+                        AI Director → Clips/Visuals → Stitcher → Accounts
+                      </div>
+                    </div>
+                  ) : mediaUrl ? (
+                    jobFormat === "image" ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={mediaUrl}
+                        alt={job.storyboard_json?.hook || "Generated content"}
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <video
+                        src={mediaUrl}
+                        preload="metadata"
+                        muted
+                        playsInline
+                        className="h-full w-full object-cover"
+                      />
+                    )
+                  ) : (
+                    <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 p-4 text-center">
+                      <span className="text-xs font-semibold text-white">
+                        {isPaused ? "Paused Content" : isPosted ? "Posted Content" : "Ready Preview"}
+                      </span>
+                      <span className="text-[11px] text-neutral-400">
+                        Click card to inspect details
+                      </span>
+                    </div>
+                  )}
+
+                  <span
+                    className={`absolute top-2.5 right-2.5 rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
                       isPaused
-                        ? "border-amber-400/40 bg-amber-950/15"
-                        : isGenerating
-                          ? "border-[#7C5CFF]/60 bg-[#161524]"
-                          : "border-white/15 bg-[#161616] hover:border-white/30"
+                        ? "bg-amber-500 text-black"
+                        : isPosted
+                          ? "bg-emerald-500/90 text-black"
+                          : isGenerating
+                            ? "bg-[#7C5CFF] text-white"
+                            : "bg-black/75 text-white"
                     }`}
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <div className="flex items-center gap-2">
-                          {isGenerating && (
-                            <span className="inline-block h-2.5 w-2.5 animate-ping rounded-full bg-[#7C5CFF]" />
-                          )}
-                          <span className="text-sm font-semibold text-white">
-                            {job.storyboard_json?.hook || `Run ${job.run_date}`}
-                          </span>
-                        </div>
-                        <div className="mt-1 text-xs text-neutral-400">
-                          Status:{" "}
-                          <strong className="text-neutral-200">
-                            {isPaused ? "paused (won't post)" : isPosted ? "posted" : job.status}
-                          </strong>{" "}
-                          · Approval:{" "}
-                          <strong className="text-neutral-200">{job.approval_status}</strong> ·
-                          Format:{" "}
-                          <strong className="text-neutral-200">
-                            {jobFormat === "image" ? "Static Image" : "Reel / Video"}
-                          </strong>{" "}
-                          · Schedule:{" "}
-                          <strong className="text-neutral-200">
-                            {job.run_date} at {postTime}
-                          </strong>{" "}
-                          · Credits: {job.credits_charged}
-                          {job.credits_refunded ? " (Refunded)" : ""}
-                        </div>
-                      </div>
+                    {isPaused ? "Paused" : isPosted ? "Posted" : isGenerating ? "Generating" : "Ready"}
+                  </span>
+                </div>
 
+                <div className="space-y-1 p-3.5">
+                  <div className="line-clamp-1 text-xs font-bold text-white">
+                    {job.storyboard_json?.hook || `Run ${job.run_date}`}
+                  </div>
+                  <div className="text-[11px] text-neutral-400">
+                    {job.run_date} · {postTime}
+                  </div>
+                </div>
+              </div>
+            );
+          };
+
+          return (
+            <div className="space-y-6">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-3 xl:grid-cols-4">
+                {displayCurrentJobs.map(renderCard)}
+              </div>
+
+              {pastMonths.length > 0 && (
+                <div className="space-y-3 rounded-2xl border border-white/15 bg-[#111111] p-4">
+                  {pastMonths.map(([monthKey, jobsInMonth]) => {
+                    const isOpen = Boolean(expandedPastMonths[monthKey]);
+                    return (
                       <div
-                        className="flex flex-wrap items-center gap-2"
-                        onClick={(e) => e.stopPropagation()}
+                        key={monthKey}
+                        className="rounded-xl border border-white/10 bg-[#161616] p-3.5"
                       >
-                        {!isPosted && (
-                          isPaused ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedPastMonths((prev) => ({
+                              ...prev,
+                              [monthKey]: !prev[monthKey],
+                            }))
+                          }
+                          className="flex w-full items-center justify-between text-left text-xs font-bold text-white"
+                        >
+                          <span>
+                            Archive: {monthKey} ({jobsInMonth.length} {jobsInMonth.length === 1 ? "item" : "items"})
+                          </span>
+                          <span className="rounded-lg border border-white/15 bg-[#111111] px-2.5 py-1 text-[11px] text-[#C4B5FD]">
+                            {isOpen ? "Collapse" : "Expand"}
+                          </span>
+                        </button>
+
+                        {isOpen && (
+                          <div className="mt-3.5 grid grid-cols-1 gap-4 md:grid-cols-3 xl:grid-cols-4">
+                            {jobsInMonth.map(renderCard)}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {selectedJob && (
+                <div className="space-y-4 rounded-2xl border border-[#7C5CFF]/50 bg-[#141418] p-5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
+                    <div>
+                      <div className="text-base font-bold text-white">
+                        {selectedJob.storyboard_json?.hook || `Run ${selectedJob.run_date}`}
+                      </div>
+                      <div className="mt-0.5 text-xs text-neutral-400">
+                        Schedule: <strong className="text-neutral-200">{selectedJob.run_date} · {postTime} ({userTimezone})</strong>{" "}
+                        · Connected Accounts:{" "}
+                        <strong className="text-neutral-200">
+                          {connectedAccounts
+                            .filter((a) =>
+                              (selectedJob.target_account_ids && selectedJob.target_account_ids.length > 0
+                                ? selectedJob.target_account_ids
+                                : selectedAccountIds
+                              ).includes(a.id)
+                            )
+                            .map((a) => `${a.platform}: ${a.account_name || a.account_id || a.id}`)
+                            .join(", ") || "Default connected accounts"}
+                        </strong>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {!["published", "posted"].includes(String(selectedJob.status || "").toLowerCase()) &&
+                        !selectedSb.published_at && (
+                          selectedJob.status === "paused" || Boolean(selectedSb.paused) ? (
                             <button
                               type="button"
-                              disabled={pausingJobId === job.id}
-                              onClick={() => handleResumeJob(job.id)}
+                              disabled={pausingJobId === selectedJob.id}
+                              onClick={() => handleResumeJob(selectedJob.id)}
                               className="rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-3 py-2 text-xs font-bold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
                             >
-                              {pausingJobId === job.id ? "Resuming..." : "Resume Content"}
+                              {pausingJobId === selectedJob.id ? "Resuming..." : "Resume Content"}
                             </button>
                           ) : (
                             <button
                               type="button"
-                              disabled={pausingJobId === job.id}
+                              disabled={pausingJobId === selectedJob.id}
                               onClick={() => {
-                                setPauseModalJobId(job.id);
+                                setPauseModalJobId(selectedJob.id);
                                 setPauseFeedbackText("");
                               }}
                               className="rounded-xl border border-amber-400/40 bg-amber-500/10 px-3 py-2 text-xs font-bold text-amber-200 hover:bg-amber-500/20 disabled:opacity-50"
@@ -2166,232 +2287,200 @@ async function handleCombineClipsAndPublish(job: GeneratedJobItem) {
                           )
                         )}
 
-                        <button
-                          type="button"
-                          disabled={deletingJobId === job.id}
-                          onClick={() => handleDeleteGeneratedJob(job.id)}
-                          className="rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs font-bold text-red-200 hover:bg-red-500/20 disabled:opacity-50"
-                        >
-                          {deletingJobId === job.id ? "Deleting..." : "Delete Script"}
-                        </button>
+                      <button
+                        type="button"
+                        disabled={deletingJobId === selectedJob.id}
+                        onClick={() => handleDeleteGeneratedJob(selectedJob.id)}
+                        className="rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs font-bold text-red-200 hover:bg-red-500/20 disabled:opacity-50"
+                      >
+                        {deletingJobId === selectedJob.id ? "Deleting..." : "Delete Script"}
+                      </button>
 
-                        {job.status === "completed" && !isPaused && (
+                      {selectedJob.status === "completed" &&
+                                                !selectedSb.paused && (
                           <button
                             type="button"
-                            disabled={stitchingJobId === job.id}
-                            onClick={() => handleCombineClipsAndPublish(job)}
+                            disabled={stitchingJobId === selectedJob.id}
+                            onClick={() => handleCombineClipsAndPublish(selectedJob)}
                             className="rounded-xl bg-[#7C5CFF] px-4 py-2 text-xs font-bold text-white hover:bg-[#6A48F5] disabled:opacity-50"
                           >
-                            {stitchingJobId === job.id
+                            {stitchingJobId === selectedJob.id
                               ? "Combining & Publishing..."
                               : "Combine Clips & Publish"}
                           </button>
                         )}
+
+                      <button
+                        type="button"
+                        onClick={() => setExpandedJobId(null)}
+                        className="rounded-xl border border-white/20 bg-[#111111] px-3 py-2 text-xs font-semibold text-neutral-200 hover:text-white"
+                      >
+                        Close
+                      </button>
+                    </div>
+                  </div>
+
+                  {pauseModalJobId === selectedJob.id && (
+                    <div className="space-y-3 rounded-xl border border-amber-400/40 bg-[#1B1710] p-3.5 text-xs">
+                      <div className="font-bold text-amber-200">
+                        Confirm Pause — Do you want to pause this specific content from posting?
+                      </div>
+                      <p className="text-neutral-300">
+                        Any suggestion below is saved by our Production Manager and applied from the next generation onwards:
+                      </p>
+                      <textarea
+                        rows={2}
+                        value={pauseFeedbackText}
+                        onChange={(e) => setPauseFeedbackText(e.target.value)}
+                        placeholder="e.g., Make the hook punchier and keep visuals brighter on future posts..."
+                        className={inputClass}
+                      />
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPauseModalJobId(null);
+                            setPauseFeedbackText("");
+                          }}
+                          className="rounded-lg border border-white/20 px-3 py-1.5 text-neutral-200"
+                        >
+                          Keep Active
+                        </button>
+                        <button
+                          type="button"
+                          disabled={pausingJobId === selectedJob.id}
+                          onClick={() => handleConfirmPauseJob(selectedJob.id)}
+                          className="rounded-lg bg-amber-500 px-3.5 py-1.5 font-bold text-black hover:bg-amber-400 disabled:opacity-50"
+                        >
+                          {pausingJobId === selectedJob.id ? "Pausing..." : "Confirm Pause & Save Feedback"}
+                        </button>
                       </div>
                     </div>
+                  )}
 
-                    {isGenerating && (
-                      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[#7C5CFF]/30 bg-[#11111b] px-3 py-2 text-xs text-[#C4B5FD]">
-                        <span className="animate-pulse">●</span>
-                        <span>
-                          Connected apps active: AI Director → Media Generator → Stitcher → Connected Accounts
-                        </span>
-                      </div>
-                    )}
-
-                    {combinedMediaUrl && !isGenerating && (
-                      <div className="overflow-hidden rounded-xl border border-white/15 bg-[#111111] p-3">
-                        <div className="mb-2 text-xs font-semibold text-white">
-                          {isPosted ? "Published Final Output" : "Combined Final Output"}
-                        </div>
-                        {jobFormat === "image" ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
-                            src={combinedMediaUrl}
-                            alt="Generated content preview"
-                            className="max-h-80 rounded-lg object-contain"
-                          />
-                        ) : (
-                          <video
-                            src={combinedMediaUrl}
-                            controls
-                            className="max-h-80 w-full rounded-lg bg-black"
-                          />
-                        )}
-                      </div>
-                    )}
-
-                    {pauseModalJobId === job.id && (
-                      <div
-                        className="space-y-3 rounded-xl border border-amber-400/40 bg-[#1B1710] p-3.5 text-xs"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <div className="font-bold text-amber-200">
-                          Confirm Pause — Do you want to pause this specific content from posting?
-                        </div>
-                        <p className="text-neutral-300">
-                          Optional feedback or improvement suggestion below will be saved by our Production Manager and applied from the next generation onwards:
-                        </p>
-                        <textarea
-                          rows={2}
-                          value={pauseFeedbackText}
-                          onChange={(e) => setPauseFeedbackText(e.target.value)}
-                          placeholder="e.g., Make the opening hook shorter and use a calmer voice on future posts..."
-                          className={inputClass}
+                  {(selectedJob.final_video_url ||
+                    typeof selectedSb.final_video_url === "string" ||
+                    typeof selectedSb.image_url === "string") && (
+                    <div className="overflow-hidden rounded-xl border border-white/15 bg-[#111111] p-3">
+                      {String(selectedSb.content_format || contentFormat) === "image" ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={
+                            selectedJob.final_video_url ||
+                            String(selectedSb.image_url || selectedSb.final_video_url || "")
+                          }
+                          alt="Final generated content"
+                          className="max-h-80 rounded-lg object-contain"
                         />
-                        <div className="flex justify-end gap-2">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setPauseModalJobId(null);
-                              setPauseFeedbackText("");
-                            }}
-                            className="rounded-lg border border-white/20 px-3 py-1.5 text-neutral-200"
+                      ) : (
+                        <video
+                          src={
+                            selectedJob.final_video_url ||
+                            String(selectedSb.final_video_url || "")
+                          }
+                          controls
+                          className="max-h-80 w-full rounded-lg bg-black"
+                        />
+                      )}
+                    </div>
+                  )}
+
+                  {selectedJob.storyboard_json?.caption && (
+                    <p className="rounded-lg border border-white/10 bg-[#111111] p-3 text-xs text-neutral-200">
+                      {selectedJob.storyboard_json.caption}
+                    </p>
+                  )}
+
+                  {selectedScenes.length > 0 && (
+                    <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                      {selectedScenes.map((scene, idx) => {
+                        const isEditing =
+                          editingJobId === selectedJob.id && editingSceneIndex === idx;
+                        const clipKey = `${selectedJob.id}-${idx}`;
+                        return (
+                          <div
+                            key={idx}
+                            className="space-y-2 rounded-xl border border-white/15 bg-[#111111] p-3.5 text-xs"
                           >
-                            Keep Active
-                          </button>
-                          <button
-                            type="button"
-                            disabled={pausingJobId === job.id}
-                            onClick={() => handleConfirmPauseJob(job.id)}
-                            className="rounded-lg bg-amber-500 px-3.5 py-1.5 font-bold text-black hover:bg-amber-400 disabled:opacity-50"
-                          >
-                            {pausingJobId === job.id ? "Pausing..." : "Confirm Pause & Save Feedback"}
-                          </button>
-                        </div>
-                      </div>
-                    )}
+                            <div className="flex items-center justify-between">
+                              <span className="font-semibold text-white">
+                                Clip {scene.sceneNumber ?? idx + 1} (
+                                {scene.durationSeconds ?? 10}s)
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  isEditing
+                                    ? setEditingJobId(null)
+                                    : startEditingClip(selectedJob.id, idx, scene)
+                                }
+                                className="text-neutral-300 underline hover:text-white"
+                              >
+                                {isEditing ? "Cancel" : "Edit / Regenerate Clip"}
+                              </button>
+                            </div>
 
-                    {job.storyboard_json?.caption && (
-                      <p className="rounded-lg border border-white/10 bg-[#111111] p-3 text-xs text-neutral-200">
-                        {job.storyboard_json.caption}
-                      </p>
-                    )}
-
-                    {isExpanded && (
-                      <div className="space-y-2 rounded-xl border border-white/10 bg-[#111111] p-3.5 text-xs text-neutral-300">
-                        <div className="font-semibold text-white">
-                          Content Details, Schedule &amp; Connected Accounts
-                        </div>
-                        <div>
-                          <strong className="text-neutral-100">Scheduled Time:</strong>{" "}
-                          {job.run_date} · {postTime} ({userTimezone})
-                        </div>
-                        <div>
-                          <strong className="text-neutral-100">Connected Target Accounts:</strong>{" "}
-                          {(job.target_account_ids && job.target_account_ids.length > 0
-                            ? job.target_account_ids
-                            : selectedAccountIds
-                          ).length > 0
-                            ? connectedAccounts
-                                .filter((a) =>
-                                  (job.target_account_ids && job.target_account_ids.length > 0
-                                    ? job.target_account_ids
-                                    : selectedAccountIds
-                                  ).includes(a.id)
-                                )
-                                .map((a) => `${a.platform}: ${a.account_name || a.account_id || a.id}`)
-                                .join(", ") || "Default connected accounts"
-                            : "None selected"}
-                        </div>
-                        {typeof sbObj.pause_feedback === "string" && sbObj.pause_feedback ? (
-                          <div className="text-amber-200">
-                            <strong className="text-amber-100">Saved Feedback for Next Runs:</strong>{" "}
-                            {sbObj.pause_feedback}
-                          </div>
-                        ) : null}
-                      </div>
-                    )}
-
-                    {scenes.length > 0 && (
-                      <div className="grid grid-cols-1 gap-3 md:grid-cols-2" onClick={(e) => e.stopPropagation()}>
-                        {scenes.map((scene, idx) => {
-                          const isEditing =
-                            editingJobId === job.id && editingSceneIndex === idx;
-                          const clipKey = `${job.id}-${idx}`;
-                          return (
-                            <div
-                              key={idx}
-                              className="space-y-2 rounded-xl border border-white/15 bg-[#111111] p-3.5 text-xs"
-                            >
-                              <div className="flex items-center justify-between">
-                                <span className="font-semibold text-white">
-                                  Clip {scene.sceneNumber ?? idx + 1} (
-                                  {scene.durationSeconds ?? 10}s)
-                                </span>
+                            {isEditing ? (
+                              <div className="space-y-2 pt-1">
+                                <textarea
+                                  rows={2}
+                                  value={editVisualPrompt}
+                                  onChange={(e) => setEditVisualPrompt(e.target.value)}
+                                  placeholder="Visual prompt for this clip..."
+                                  className={inputClass}
+                                />
+                                <textarea
+                                  rows={2}
+                                  value={editNarration}
+                                  onChange={(e) => setEditNarration(e.target.value)}
+                                  placeholder="Narration for this clip..."
+                                  className={inputClass}
+                                />
                                 <button
                                   type="button"
+                                  disabled={regeneratingClipKey === clipKey}
                                   onClick={() =>
-                                    isEditing
-                                      ? setEditingJobId(null)
-                                      : startEditingClip(job.id, idx, scene)
+                                    handleRegenerateSingleClip(
+                                      selectedJob.id,
+                                      idx,
+                                      scene.durationSeconds || 10
+                                    )
                                   }
-                                  className="text-neutral-300 underline hover:text-white"
+                                  className="rounded-lg bg-[#7C5CFF] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#6A48F5] disabled:opacity-50"
                                 >
-                                  {isEditing ? "Cancel" : "Edit / Regenerate Clip"}
+                                  {regeneratingClipKey === clipKey
+                                    ? "Regenerating Clip..."
+                                    : "Regenerate Only This Clip (1 Credit)"}
                                 </button>
                               </div>
-
-                              {isEditing ? (
-                                <div className="space-y-2 pt-1">
-                                  <textarea
-                                    rows={2}
-                                    value={editVisualPrompt}
-                                    onChange={(e) => setEditVisualPrompt(e.target.value)}
-                                    placeholder="Visual prompt for this clip..."
-                                    className={inputClass}
-                                  />
-                                  <textarea
-                                    rows={2}
-                                    value={editNarration}
-                                    onChange={(e) => setEditNarration(e.target.value)}
-                                    placeholder="Narration for this clip..."
-                                    className={inputClass}
-                                  />
-                                  <button
-                                    type="button"
-                                    disabled={regeneratingClipKey === clipKey}
-                                    onClick={() =>
-                                      handleRegenerateSingleClip(
-                                        job.id,
-                                        idx,
-                                        scene.durationSeconds || 10
-                                      )
-                                    }
-                                    className="rounded-lg bg-[#7C5CFF] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#6A48F5] disabled:opacity-50"
-                                  >
-                                    {regeneratingClipKey === clipKey
-                                      ? "Regenerating Clip..."
-                                      : "Regenerate Only This Clip (1 Credit)"}
-                                  </button>
+                            ) : (
+                              <>
+                                <div className="text-neutral-300">
+                                  <strong className="text-neutral-100">Visual:</strong>{" "}
+                                  {scene.visualPrompt}
                                 </div>
-                              ) : (
-                                <>
-                                  <div className="text-neutral-300">
-                                    <strong className="text-neutral-100">Visual:</strong>{" "}
-                                    {scene.visualPrompt}
-                                  </div>
-                                  <div className="text-neutral-300">
-                                    <strong className="text-neutral-100">Narration:</strong>{" "}
-                                    {scene.narration}
-                                  </div>
-                                </>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
+                                <div className="text-neutral-300">
+                                  <strong className="text-neutral-100">Narration:</strong>{" "}
+                                  {scene.narration}
+                                </div>
+                              </>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
-          </div>
-        )}
+          );
+        })()}
       </div>
     </AppShell>
   );
 }
+
+
 
 
 
