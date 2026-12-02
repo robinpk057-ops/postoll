@@ -868,7 +868,7 @@ async function handleCombineClipsAndPublish(job: GeneratedJobItem) {
           settings: {
             content_format: contentFormat,
             visual_style: activePlan.style,
-            audio_mode: contentFormat === "image" ? "mute" : soundDialogueMode === "dialogue_and_sound" ? "voiceover_music" : soundDialogueMode === "sound_only" ? "music_only" : "mute",
+            audio_mode: contentFormat === "image" ? "none" : soundDialogueMode === "dialogue_and_sound" ? "voiceover_music" : soundDialogueMode === "sound_only" ? "music_only" : "none",
             aspect_ratio: aspectRatio,
             duration_seconds: safeDuration,
             voice_config: {
@@ -2507,6 +2507,7 @@ async function handleCombineClipsAndPublish(job: GeneratedJobItem) {
     </AppShell>
   );
 }
+
 
 
 
