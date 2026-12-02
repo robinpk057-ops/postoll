@@ -272,7 +272,7 @@ export default function AutomaticPostingPage() {
     const value = `${String(h24).padStart(2, "0")}:${String(mins).padStart(2, "0")}`;
     const period = h24 >= 12 ? "PM" : "AM";
     const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
-    const label = `${String(h12).padStart(2, "0")}:${String(mins).padStart(2, "0")} ${period} (${value})`;
+    const label = `${String(h12).padStart(2, "0")}:${String(mins).padStart(2, "0")} ${period}`;
     return { value, label };
   });
 
@@ -2507,6 +2507,7 @@ async function handleCombineClipsAndPublish(job: GeneratedJobItem) {
     </AppShell>
   );
 }
+
 
 
 
