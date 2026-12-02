@@ -263,6 +263,23 @@ export default function AutomaticPostingPage() {
   const [selectedDays, setSelectedDays] = useState<number[]>([1, 2, 3, 4, 5]);
   const [postTime, setPostTime] = useState<string>("10:00");
   const [contentFormat, setContentFormat] = useState<"video" | "image">("video");
+  const isImageMode = contentFormat === "image";
+
+  const timeSlotOptions = Array.from({ length: 96 }, (_, idx) => {
+    const totalMins = idx * 15;
+    const h24 = Math.floor(totalMins / 60);
+    const mins = totalMins % 60;
+    const value = `${String(h24).padStart(2, "0")}:${String(mins).padStart(2, "0")}`;
+    const period = h24 >= 12 ? "PM" : "AM";
+    const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+    const label = `${String(h12).padStart(2, "0")}:${String(mins).padStart(2, "0")} ${period} (${value})`;
+    return { value, label };
+  });
+
+  const normalizedTimeOptions =
+    postTime && !timeSlotOptions.some((o) => o.value === postTime)
+      ? [{ value: postTime, label: `${postTime} (Custom)` }, ...timeSlotOptions]
+      : timeSlotOptions;
   const [outputLanguage, setOutputLanguage] = useState<string>("en");
   const [selectedReelTone, setSelectedReelTone] = useState<string>("Warm & Friendly");
   const [customReelTone, setCustomReelTone] = useState<string>("");
@@ -2479,6 +2496,7 @@ async function handleCombineClipsAndPublish(job: GeneratedJobItem) {
     </AppShell>
   );
 }
+
 
 
 
