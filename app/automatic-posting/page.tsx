@@ -413,7 +413,11 @@ export default function AutomaticPostingPage() {
     setCoreConcept("");
     setCreativeNotes("");
     setPhotos([]);
-    setPhotoUsageRule("Use this same image across all generated videos");
+    setPhotoUsageRule(
+      contentFormat === "image"
+        ? "Use this same image as the visual reference for the post"
+        : "Use this same image across all generated videos"
+    );
     setScriptOutline("");
     setHookAndCta("");
     setReferenceLinksText("");
@@ -1305,10 +1309,10 @@ async function handleCombineClipsAndPublish(job: GeneratedJobItem) {
               <div className="space-y-6">
                 <div className="space-y-1">
                   <h2 className="text-xl font-bold text-white">
-                    Reference Photos &amp; Image Usage Rule
+                    Reference Photos &amp; Image Usage Rule (Optional)
                   </h2>
                   <p className="text-sm text-neutral-300">
-                    Upload reference or product photos and specify whether the system should reuse the same image or vary images across videos.
+                    {contentFormat === "image" ? "Optional: upload reference or product photos and choose how they should be applied to your static images." : "Optional: upload reference or product photos and specify whether the system should reuse the same image or vary images across videos."}
                   </p>
                 </div>
 
@@ -1358,7 +1362,7 @@ async function handleCombineClipsAndPublish(job: GeneratedJobItem) {
                     Suggested Image Usage Rules
                   </label>
                   <div className="flex flex-wrap gap-2">
-                    {PHOTO_RULE_PRESETS.map((preset) => {
+{(contentFormat === "image" ? ["Use this same image as the visual reference for the post", "Use different reference images across scheduled posts", "Keep the subject and product styling consistent with the uploaded image", "Cycle through uploaded reference images across scheduled posts"] : PHOTO_RULE_PRESETS).map((preset) => {
                       const active = photoUsageRule === preset;
                       return (
                         <button
@@ -1384,7 +1388,7 @@ async function handleCombineClipsAndPublish(job: GeneratedJobItem) {
                     rows={3}
                     value={photoUsageRule}
                     onChange={(e) => setPhotoUsageRule(e.target.value)}
-                    placeholder="Describe how uploaded photos should be applied across generated videos..."
+                    placeholder={contentFormat === "image" ? "Optional: describe how uploaded images should guide your generated static image..." : "Optional: describe how uploaded photos should be applied across generated videos..."}
                     className={inputClass}
                   />
                 </div>
@@ -1916,6 +1920,7 @@ async function handleCombineClipsAndPublish(job: GeneratedJobItem) {
     </AppShell>
   );
 }
+
 
 
 
