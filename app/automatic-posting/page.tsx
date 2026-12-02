@@ -1694,17 +1694,26 @@ async function handleCombineClipsAndPublish(job: GeneratedJobItem) {
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                <div
+                  className={`grid grid-cols-1 gap-4 ${
+                    isImageMode ? "sm:grid-cols-2" : "sm:grid-cols-3"
+                  }`}
+                >
                   <div className="space-y-2">
                     <label className="block text-sm font-medium text-neutral-100">
                       Scheduled Time
                     </label>
-                    <input
-                      type="time"
+                    <select
                       value={postTime}
                       onChange={(e) => setPostTime(e.target.value)}
                       className={inputClass}
-                    />
+                    >
+                      {normalizedTimeOptions.map((slot) => (
+                        <option key={slot.value} value={slot.value}>
+                          {slot.label}
+                        </option>
+                      ))}
+                    </select>
                   </div>
 
                   <div className="space-y-2">
@@ -1723,21 +1732,23 @@ async function handleCombineClipsAndPublish(job: GeneratedJobItem) {
                     </select>
                   </div>
 
-                  <div className="space-y-2">
-                    <label className="block text-sm font-medium text-neutral-100">
-                      Video Duration
-                    </label>
-                    <select
-                      value={durationSeconds}
-                      onChange={(e) =>
-                        setDurationSeconds(clampDuration(Number(e.target.value)))
-                      }
-                      className={inputClass}
-                    >
-                      <option value={15}>15s</option>
-                      <option value={30}>30s (Max)</option>
-                    </select>
-                  </div>
+                  {!isImageMode && (
+                    <div className="space-y-2">
+                      <label className="block text-sm font-medium text-neutral-100">
+                        Video Duration
+                      </label>
+                      <select
+                        value={durationSeconds}
+                        onChange={(e) =>
+                          setDurationSeconds(clampDuration(Number(e.target.value)))
+                        }
+                        className={inputClass}
+                      >
+                        <option value={15}>15s</option>
+                        <option value={30}>30s (Max)</option>
+                      </select>
+                    </div>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
