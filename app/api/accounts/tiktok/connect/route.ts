@@ -1,4 +1,7 @@
-﻿import { NextRequest, NextResponse } from "next/server";
+// Auth type: (a) user session via supabase.auth.getUser
+import crypto from "crypto";
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 
 const SITE = (
@@ -6,6 +9,12 @@ const SITE = (
   process.env.NEXT_PUBLIC_APP_URL ||
   "https://postoll.com"
 ).trim();
+
+const ttConnectSchema = z
+  .object({
+    workflowId: z.string().trim().min(1).max(128).optional(),
+  })
+  .strict();
 
 export async function POST(req: NextRequest) {
   try {
@@ -18,13 +27,32 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const body = await req.json().catch(() => ({}));
-    let workflowId: string | undefined =
-      typeof body?.workflowId === "string" && body.workflowId.trim()
-        ? body.workflowId.trim()
-        : undefined;
+    const rawBody: unknown = await req.json().catch(() => ({}));
+    const parsed = ttConnectSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: "Invalid request payload" },
+        { status: 400 }
+      );
+    }
 
-    if (!workflowId) {
+    let workflowId: string | undefined = parsed.data.workflowId;
+
+    if (workflowId) {
+      const { data: ownedWorkflow } = await supabase
+        .from("workflows")
+        .select("id")
+        .eq("id", workflowId)
+        .eq("user_id", user.id)
+        .maybeSingle();
+
+      if (!ownedWorkflow) {
+        return NextResponse.json(
+          { error: "Workflow not found or access denied" },
+          { status: 403 }
+        );
+      }
+    } else {
       const { data: firstWorkflow } = await supabase
         .from("workflows")
         .select("id")
@@ -59,7 +87,7 @@ export async function POST(req: NextRequest) {
     const scopes = "user.info.basic,video.publish";
 
     const stateObj = {
-      csrf: Math.random().toString(36).substring(2, 12),
+      csrf: crypto.randomBytes(16).toString("hex"),
       userId: user.id,
       workflowId: workflowId ?? null,
     };

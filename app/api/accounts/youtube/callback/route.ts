@@ -1,4 +1,5 @@
-﻿import { NextRequest, NextResponse } from "next/server";
+// Auth type: (a) user session via supabase.auth.getUser + OAuth state
+import { NextRequest, NextResponse } from "next/server";
 import { createClient as createServiceClient } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
 import { linkAccountToWorkflow } from "@/lib/account-guard";
@@ -99,7 +100,18 @@ export async function GET(req: NextRequest) {
   const thumbnailUrl = channel.snippet?.thumbnails?.default?.url ?? null;
 
   let targetWorkflowId = parsedState.workflowId;
-  if (!targetWorkflowId) {
+  if (targetWorkflowId) {
+    const { data: ownedWf } = await supabase
+      .from("workflows")
+      .select("id")
+      .eq("id", targetWorkflowId)
+      .eq("user_id", user.id)
+      .maybeSingle();
+
+    if (!ownedWf) {
+      return NextResponse.redirect(new URL("/accounts?error=workflow_forbidden", SITE));
+    }
+  } else {
     const { data: firstWorkflow } = await supabase
       .from("workflows")
       .select("id")
