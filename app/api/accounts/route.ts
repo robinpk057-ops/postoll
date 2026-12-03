@@ -1,189 +1,93 @@
+// Auth type: (a) user session via supabase.auth.getUser
 import { NextResponse } from "next/server";
+import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
+
+const deleteAccountSchema = z
+  .object({
+    id: z.string().trim().min(1).max(128),
+  })
+  .strict();
 
 export async function GET() {
   try {
-    const supabase =
-      await createClient();
+    const supabase = await createClient();
 
     const {
       data: { user },
       error: userError,
-    } =
-      await supabase.auth.getUser();
+    } = await supabase.auth.getUser();
 
     if (userError || !user) {
       return NextResponse.json(
-        {
-          error:
-            "Please log in first.",
-        },
-        {
-          status: 401,
-        }
+        { error: "Please log in first." },
+        { status: 401 }
       );
     }
 
-    /*
-    |--------------------------------------------------------------------------
-    | IMPORTANT
-    |--------------------------------------------------------------------------
-    | Never select access_token here.
-    |
-    | The browser does not need the token.
-    */
-
-    const {
-      data: accounts,
-      error,
-    } =
-      await supabase
-        .from("accounts")
-        .select(
-          "id, platform, account_name, account_id, connected"
-        )
-        .eq(
-          "user_id",
-          user.id
-        )
-        .order(
-          "created_at",
-          {
-            ascending: false,
-          }
-        );
+    const { data: accounts, error } = await supabase
+      .from("accounts")
+      .select("id, platform, account_name, account_id, connected")
+      .eq("user_id", user.id)
+      .order("created_at", { ascending: false });
 
     if (error) {
-      console.error(
-        "Accounts fetch error:",
-        error
-      );
-
-      return NextResponse.json(
-        {
-          error:
-            error.message,
-        },
-        {
-          status: 500,
-        }
-      );
+      console.error("Accounts fetch error:", error);
+      return NextResponse.json({ error: error.message }, { status: 500 });
     }
 
-    return NextResponse.json({
-      accounts:
-        accounts || [],
-    });
+    return NextResponse.json({ accounts: accounts || [] });
   } catch (error) {
-    console.error(
-      "Accounts GET error:",
-      error
-    );
-
+    console.error("Accounts GET error:", error);
     return NextResponse.json(
       {
         error:
-          error instanceof Error
-            ? error.message
-            : "Unable to load accounts.",
+          error instanceof Error ? error.message : "Unable to load accounts.",
       },
-      {
-        status: 500,
-      }
+      { status: 500 }
     );
   }
 }
 
-/*
-|--------------------------------------------------------------------------
-| DISCONNECT ACCOUNT
-|--------------------------------------------------------------------------
-*/
-
-export async function DELETE(
-  request: Request
-) {
+export async function DELETE(request: Request) {
   try {
-    const supabase =
-      await createClient();
+    const supabase = await createClient();
 
     const {
       data: { user },
       error: userError,
-    } =
-      await supabase.auth.getUser();
+    } = await supabase.auth.getUser();
 
     if (userError || !user) {
       return NextResponse.json(
-        {
-          error:
-            "Please log in first.",
-        },
-        {
-          status: 401,
-        }
+        { error: "Please log in first." },
+        { status: 401 }
       );
     }
 
-    const body =
-      await request.json();
-
-    const accountId =
-      body?.id;
-
-    if (!accountId) {
+    const rawBody: unknown = await request.json().catch(() => null);
+    const parsed = deleteAccountSchema.safeParse(rawBody);
+    if (!parsed.success) {
       return NextResponse.json(
-        {
-          error:
-            "Account ID is required.",
-        },
-        {
-          status: 400,
-        }
+        { error: "Account ID is required." },
+        { status: 400 }
       );
     }
 
-    const {
-      error,
-    } =
-      await supabase
-        .from("accounts")
-        .delete()
-        .eq(
-          "id",
-          accountId
-        )
-        .eq(
-          "user_id",
-          user.id
-        );
+    const { error } = await supabase
+      .from("accounts")
+      .delete()
+      .eq("id", parsed.data.id)
+      .eq("user_id", user.id);
 
     if (error) {
-      console.error(
-        "Account disconnect error:",
-        error
-      );
-
-      return NextResponse.json(
-        {
-          error:
-            error.message,
-        },
-        {
-          status: 500,
-        }
-      );
+      console.error("Account disconnect error:", error);
+      return NextResponse.json({ error: error.message }, { status: 500 });
     }
 
-    return NextResponse.json({
-      success: true,
-    });
+    return NextResponse.json({ success: true });
   } catch (error) {
-    console.error(
-      "Accounts DELETE error:",
-      error
-    );
-
+    console.error("Accounts DELETE error:", error);
     return NextResponse.json(
       {
         error:
@@ -191,9 +95,7 @@ export async function DELETE(
             ? error.message
             : "Unable to disconnect account.",
       },
-      {
-        status: 500,
-      }
+      { status: 500 }
     );
   }
 }

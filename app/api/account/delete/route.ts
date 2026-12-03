@@ -1,6 +1,14 @@
-﻿import { NextRequest, NextResponse } from "next/server";
+// Auth type: (a) user session via requireAuthenticatedUser
+import { NextRequest, NextResponse } from "next/server";
 import { createClient as createAdmin } from "@supabase/supabase-js";
+import { z } from "zod";
 import { requireAuthenticatedUser } from "@/lib/api-guard";
+
+const deleteAccountSchema = z
+  .object({
+    password: z.string().min(1).max(256),
+  })
+  .strict();
 
 function getAdmin() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -22,15 +30,16 @@ export async function POST(req: NextRequest) {
   if (!auth.ok) return auth.response;
 
   const { user, supabase } = auth;
-  const body = await req.json().catch(() => ({}));
-  const password = typeof body?.password === "string" ? body.password : "";
-
-  if (!password) {
+  const rawBody: unknown = await req.json().catch(() => ({}));
+  const parsed = deleteAccountSchema.safeParse(rawBody);
+  if (!parsed.success) {
     return NextResponse.json(
       { error: "Current password is required to delete your account." },
       { status: 400 }
     );
   }
+
+  const { password } = parsed.data;
 
   if (!user.email) {
     return NextResponse.json(
