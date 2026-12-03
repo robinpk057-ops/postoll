@@ -1,4 +1,4 @@
-﻿import { reportProjectIncident } from "@/lib/watchdog/reportIncident";
+import { reportProjectIncident } from "@/lib/watchdog/reportIncident";
 import {
   assertGeminiResponseSafe,
   STRICT_GEMINI_SAFETY_SETTINGS,
@@ -431,7 +431,7 @@ async function generateLowBudgetCoverImage(params: {
     .jpeg({ quality: 85 })
     .toBuffer();
 
-  const bucketsToTry = ["reels", "workflow-media", "content-media", "media", "public"];
+  const bucketsToTry = ["postoll-media", "reels", "workflow-media", "content-media", "media", "public"];
   for (const bucket of bucketsToTry) {
     const filePath = `auto/${params.userId}/${params.jobId}.jpg`;
     const { error: upErr } = await params.supabase.storage
