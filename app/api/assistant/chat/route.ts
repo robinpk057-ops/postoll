@@ -492,6 +492,13 @@ async function callGeminiWithFallback(
   return null;
 }
 
+const assistantChatBodySchema = z
+  .object({
+    message: z.string().trim().min(1).max(MAX_MESSAGE_CHARS),
+    currentPath: z.string().trim().max(200).optional(),
+  })
+  .strict();
+
 export async function POST(req: NextRequest) {
   const auth = await requireAuthenticatedUser(req, {
     routeName: "assistant-chat-post",
@@ -636,5 +643,6 @@ export async function POST(req: NextRequest) {
     { status: 200 }
   );
 }
+
 
 
