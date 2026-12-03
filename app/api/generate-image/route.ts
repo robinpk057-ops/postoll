@@ -1,50 +1,79 @@
-import { NextResponse } from "next/server";
+﻿// Auth type: (a) user session via requireAuthenticatedUser
+import { NextRequest, NextResponse } from "next/server";
 import sharp from "sharp";
 import { GoogleGenAI } from "@google/genai";
+import { z } from "zod";
+import { requireAuthenticatedUser } from "@/lib/api-guard";
+import {
+  checkAndDeductCredits,
+  CREDIT_COSTS,
+  logApiCost,
+  refundCredits,
+} from "@/lib/billing/credits";
 
 type SupportedAspectRatio = "1:1" | "9:16" | "16:9" | "4:5";
 
-type GenerateImageBody = {
-  aspectRatio?: SupportedAspectRatio;
-  referenceImage?: string | null;
-  plan?: {
-    title?: string;
-    concept?: string;
-    caption?: string;
-    type?: "post" | "reel";
-    creativeIntent?: string;
-    visualStrategy?: {
-      mainSubject?: string;
-      secondarySubjects?: string[];
-      environment?: string;
-      action?: string;
-      mood?: string;
-      visualStyle?: string;
-      lighting?: string;
-      composition?: string;
-      camera?: string;
-      colorDirection?: string;
-    };
-    textStrategy?: {
-      textRequired?: boolean;
-      reason?: string;
-      requestedText?: string;
-      placement?: string;
-      style?: string;
-    };
-    brandingStrategy?: {
-      brandMentioned?: boolean;
-      brandName?: string;
-      logoRequired?: boolean;
-    };
-    imageDirection?: string;
-    avoid?: string[];
-  };
-  title?: string;
-  concept?: string;
-  caption?: string;
-  type?: "post" | "reel";
-};
+const visualStrategySchema = z
+  .object({
+    mainSubject: z.string().trim().max(1000).optional(),
+    secondarySubjects: z.array(z.string().trim().max(300)).max(15).optional(),
+    environment: z.string().trim().max(1000).optional(),
+    action: z.string().trim().max(1000).optional(),
+    mood: z.string().trim().max(500).optional(),
+    visualStyle: z.string().trim().max(500).optional(),
+    lighting: z.string().trim().max(500).optional(),
+    composition: z.string().trim().max(500).optional(),
+    camera: z.string().trim().max(500).optional(),
+    colorDirection: z.string().trim().max(500).optional(),
+  })
+  .passthrough();
+
+const textStrategySchema = z
+  .object({
+    textRequired: z.boolean().optional(),
+    reason: z.string().trim().max(500).optional(),
+    requestedText: z.string().trim().max(400).optional(),
+    placement: z.string().trim().max(200).optional(),
+    style: z.string().trim().max(200).optional(),
+  })
+  .passthrough();
+
+const brandingStrategySchema = z
+  .object({
+    brandMentioned: z.boolean().optional(),
+    brandName: z.string().trim().max(200).optional(),
+    logoRequired: z.boolean().optional(),
+  })
+  .passthrough();
+
+const planSchema = z
+  .object({
+    title: z.string().trim().max(300).optional(),
+    concept: z.string().trim().max(2000).optional(),
+    caption: z.string().trim().max(2500).optional(),
+    type: z.enum(["post", "reel"]).optional(),
+    creativeIntent: z.string().trim().max(1500).optional(),
+    visualStrategy: visualStrategySchema.optional(),
+    textStrategy: textStrategySchema.optional(),
+    brandingStrategy: brandingStrategySchema.optional(),
+    imageDirection: z.string().trim().max(1500).optional(),
+    avoid: z.array(z.string().trim().max(300)).max(25).optional(),
+  })
+  .passthrough();
+
+const generateImageBodySchema = z
+  .object({
+    aspectRatio: z.enum(["1:1", "9:16", "16:9", "4:5"]).optional(),
+    referenceImage: z.string().trim().max(6_000_000).nullable().optional(),
+    plan: planSchema.optional(),
+    title: z.string().trim().max(300).optional(),
+    concept: z.string().trim().max(2000).optional(),
+    caption: z.string().trim().max(2500).optional(),
+    type: z.enum(["post", "reel"]).optional(),
+  })
+  .strict();
+
+type GenerateImageBody = z.infer<typeof generateImageBodySchema>;
 
 function getTargetDimensions(aspectRatio: SupportedAspectRatio): {
   width: number;
@@ -82,8 +111,7 @@ function decodeBase64Image(value: string): Buffer | null {
       return Buffer.from(value.slice(commaIndex + 1), "base64");
     }
     return Buffer.from(value, "base64");
-  } catch (error) {
-    console.error("[Postoll] Base64 image decode error:", error);
+  } catch {
     return null;
   }
 }
@@ -290,19 +318,43 @@ async function addExactText(
     .toBuffer();
 }
 
-export async function POST(request: Request) {
-  const { requireAuthenticatedUser } = await import("@/lib/api-guard");
-  const { checkAndDeductCredits } = await import("@/lib/billing/credits");
-  const auth = await requireAuthenticatedUser(request as unknown as import("next/server").NextRequest, { routeName: "generate-image", maxRequests: 25, windowMs: 60_000 });
+export async function POST(request: NextRequest) {
+  const auth = await requireAuthenticatedUser(request, {
+    routeName: "generate-image",
+    maxRequests: 25,
+    windowMs: 60_000,
+  });
   if (!auth.ok) return auth.response;
-  const creditRes = await checkAndDeductCredits({ userId: auth.user.id, cost: 1, endpoint: "/api/generate-image", provider: "gemini_image" });
+
+  const creditCost = CREDIT_COSTS.image;
+  const creditRes = await checkAndDeductCredits({
+    userId: auth.user.id,
+    cost: creditCost,
+    endpoint: "/api/generate-image",
+    provider: "gemini_image",
+    estimatedCostUsd: 0.04,
+  });
   if (!creditRes.ok) return creditRes.response;
+
   try {
-    const body = (await request.json()) as GenerateImageBody;
-    const aspectRatio: SupportedAspectRatio =
-      body.aspectRatio && ["1:1", "9:16", "16:9", "4:5"].includes(body.aspectRatio)
-        ? body.aspectRatio
-        : "1:1";
+    const rawBody: unknown = await request.json().catch(() => null);
+    const parsedBody = generateImageBodySchema.safeParse(rawBody);
+    if (!parsedBody.success) {
+      await refundCredits({
+        userId: auth.user.id,
+        amount: creditCost,
+        endpoint: "/api/generate-image",
+        provider: "gemini_image",
+        reason: "Invalid request payload",
+      });
+      return NextResponse.json(
+        { error: "Invalid request payload.", details: parsedBody.error.flatten() },
+        { status: 400 }
+      );
+    }
+
+    const body: GenerateImageBody = parsedBody.data;
+    const aspectRatio: SupportedAspectRatio = body.aspectRatio || "1:1";
     const targetSize = getTargetDimensions(aspectRatio);
 
     const plan = body.plan;
@@ -345,19 +397,24 @@ export async function POST(request: Request) {
 
     let refInlineData: { mimeType: string; data: string } | null = null;
     if (typeof body.referenceImage === "string" && body.referenceImage.trim()) {
-      const parsed = parseDataUrl(body.referenceImage);
-      if (parsed) {
-        refInlineData = { mimeType: parsed.mimeType, data: parsed.base64 };
-      } else if (/^https?:\/\//i.test(body.referenceImage.trim())) {
+      const parsedDataUrl = parseDataUrl(body.referenceImage);
+      if (parsedDataUrl) {
+        refInlineData = {
+          mimeType: parsedDataUrl.mimeType,
+          data: parsedDataUrl.base64,
+        };
+      } else if (/^https:\/\//i.test(body.referenceImage.trim())) {
         try {
           const imgRes = await fetch(body.referenceImage.trim());
           if (imgRes.ok) {
             const ct = imgRes.headers.get("content-type") || "image/jpeg";
-            const buf = Buffer.from(await imgRes.arrayBuffer());
-            refInlineData = {
-              mimeType: ct.split(";")[0] || "image/jpeg",
-              data: buf.toString("base64"),
-            };
+            if (ct.startsWith("image/")) {
+              const buf = Buffer.from(await imgRes.arrayBuffer());
+              refInlineData = {
+                mimeType: ct.split(";")[0] || "image/jpeg",
+                data: buf.toString("base64"),
+              };
+            }
           }
         } catch {
           // Ignore optional reference image fetch failure
@@ -432,7 +489,7 @@ QUALITY:
     let imageBuffer: Buffer | null = null;
     let providerUsed = "";
 
-    const geminiApiKey = process.env.GEMINI_API_KEY;
+    const geminiApiKey = process.env.GEMINI_API_KEY?.trim();
     const geminiModel =
       process.env.GEMINI_IMAGE_MODEL || "gemini-2.5-flash-image";
 
@@ -469,18 +526,25 @@ QUALITY:
         }
 
         if (imageBuffer) {
-          providerUsed = "gemini";
+          providerUsed = `gemini:${geminiModel}`;
         }
-      } catch (error) {
-        console.error("[Postoll] Gemini image generation failed:", error);
+      } catch {
+        // Fall through to Cloudflare fallback
       }
     }
 
     if (!imageBuffer) {
-      const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
-      const apiToken = process.env.CLOUDFLARE_API_TOKEN;
+      const accountId = process.env.CLOUDFLARE_ACCOUNT_ID?.trim();
+      const apiToken = process.env.CLOUDFLARE_API_TOKEN?.trim();
 
       if (!accountId || !apiToken) {
+        await refundCredits({
+          userId: auth.user.id,
+          amount: creditCost,
+          endpoint: "/api/generate-image",
+          provider: "gemini_image",
+          reason: "Image generation failed and Cloudflare fallback not configured",
+        });
         return NextResponse.json(
           {
             error:
@@ -514,6 +578,13 @@ No text, no watermark, no logo.
       });
 
       if (!cloudflareResponse.ok) {
+        await refundCredits({
+          userId: auth.user.id,
+          amount: creditCost,
+          endpoint: "/api/generate-image",
+          provider: "cloudflare",
+          reason: `Cloudflare image generation failed (${cloudflareResponse.status})`,
+        });
         return NextResponse.json(
           { error: "Cloudflare image generation failed.", provider: "cloudflare" },
           { status: cloudflareResponse.status || 500 }
@@ -524,13 +595,21 @@ No text, no watermark, no logo.
       if (contentType.includes("image/")) {
         imageBuffer = Buffer.from(await cloudflareResponse.arrayBuffer());
       } else {
-        const data = await cloudflareResponse.json().catch(() => ({}));
+        const data = (await cloudflareResponse.json().catch(() => ({}))) as {
+          result?: { image?: string; images?: string[] } | string;
+          image?: string;
+        };
         const result = data?.result;
-        if (typeof result?.image === "string") {
+        if (result && typeof result === "object" && typeof result.image === "string") {
           imageBuffer = decodeBase64Image(result.image);
         } else if (typeof result === "string") {
           imageBuffer = decodeBase64Image(result);
-        } else if (Array.isArray(result?.images) && typeof result.images[0] === "string") {
+        } else if (
+          result &&
+          typeof result === "object" &&
+          Array.isArray(result.images) &&
+          typeof result.images[0] === "string"
+        ) {
           imageBuffer = decodeBase64Image(result.images[0]);
         } else if (typeof data?.image === "string") {
           imageBuffer = decodeBase64Image(data.image);
@@ -538,18 +617,24 @@ No text, no watermark, no logo.
       }
 
       if (imageBuffer) {
-        providerUsed = "cloudflare";
+        providerUsed = `cloudflare:${model}`;
       }
     }
 
     if (!imageBuffer) {
+      await refundCredits({
+        userId: auth.user.id,
+        amount: creditCost,
+        endpoint: "/api/generate-image",
+        provider: providerUsed || "gemini_image",
+        reason: "Unable to generate a usable image",
+      });
       return NextResponse.json(
         { error: "Unable to generate a usable image." },
         { status: 500 }
       );
     }
 
-    // Resize/crop to requested aspect ratio cleanly
     imageBuffer = await sharp(imageBuffer)
       .resize(targetSize.width, targetSize.height, {
         fit: "cover",
@@ -558,36 +643,41 @@ No text, no watermark, no logo.
       .png()
       .toBuffer();
 
-    if (!shouldRenderText) {
-      return NextResponse.json({
-        image: `data:image/png;base64,${imageBuffer.toString("base64")}`,
-        aspectRatio,
-        width: targetSize.width,
-        height: targetSize.height,
-        textAdded: false,
-        requestedText: "",
-        provider: providerUsed,
-      });
-    }
+    const finalImageBuffer = shouldRenderText
+      ? await addExactText(
+          imageBuffer,
+          requestedText,
+          textStrategy?.placement,
+          textStrategy?.style
+        )
+      : imageBuffer;
 
-    const finalImageBuffer = await addExactText(
-      imageBuffer,
-      requestedText,
-      textStrategy?.placement,
-      textStrategy?.style
-    );
+    await logApiCost({
+      userId: auth.user.id,
+      provider: providerUsed || "gemini_image",
+      endpoint: "/api/generate-image",
+      estimatedCostUsd: 0.04,
+      creditsCharged: 0,
+      metadata: { aspectRatio, textAdded: shouldRenderText },
+    });
 
     return NextResponse.json({
       image: `data:image/png;base64,${finalImageBuffer.toString("base64")}`,
       aspectRatio,
       width: targetSize.width,
       height: targetSize.height,
-      textAdded: true,
-      requestedText,
+      textAdded: shouldRenderText,
+      requestedText: shouldRenderText ? requestedText : "",
       provider: providerUsed,
     });
   } catch (error) {
-    console.error("[Postoll] Generate image error:", error);
+    await refundCredits({
+      userId: auth.user.id,
+      amount: creditCost,
+      endpoint: "/api/generate-image",
+      provider: "gemini_image",
+      reason: error instanceof Error ? error.message : "Unable to generate image",
+    });
     return NextResponse.json(
       {
         error:

@@ -1,4 +1,6 @@
-﻿import { NextRequest, NextResponse } from "next/server";
+﻿// Auth type: (a) user session via requireAuthenticatedUser
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { createClient } from "@supabase/supabase-js";
 import { requireAuthenticatedUser } from "@/lib/api-guard";
 import { PLAN_CONFIGS } from "@/lib/plans";
@@ -508,20 +510,17 @@ export async function POST(req: NextRequest) {
 
   const { user, supabase } = auth;
 
-  let body: { message?: unknown; currentPath?: unknown };
-  try {
-    body = await req.json();
-  } catch {
-    return NextResponse.json({ ok: false, error: "Invalid JSON body" }, { status: 400 });
+  const rawBody: unknown = await req.json().catch(() => null);
+  const parsedBody = assistantChatBodySchema.safeParse(rawBody);
+  if (!parsedBody.success) {
+    return NextResponse.json(
+      { ok: false, error: "Invalid request payload", details: parsedBody.error.flatten() },
+      { status: 400 }
+    );
   }
 
-  const rawMessage = typeof body.message === "string" ? body.message.trim() : "";
-  const currentPath =
-    typeof body.currentPath === "string" ? body.currentPath.trim() : undefined;
-
-  if (!rawMessage) {
-    return NextResponse.json({ ok: false, error: "Message is required" }, { status: 400 });
-  }
+  const rawMessage = parsedBody.data.message;
+  const currentPath = parsedBody.data.currentPath;
 
   const message = rawMessage.slice(0, MAX_MESSAGE_CHARS);
   const geminiKey =
@@ -637,3 +636,4 @@ export async function POST(req: NextRequest) {
     { status: 200 }
   );
 }
+

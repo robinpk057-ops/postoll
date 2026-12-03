@@ -1,4 +1,4 @@
-﻿export type PlanTier = 'scheduler' | 'scheduler_pro' | 'creator' | 'growth';
+﻿export type PlanTier = "scheduler" | "scheduler_pro" | "creator" | "growth";
 
 export interface PlanConfig {
   id: PlanTier;
@@ -6,15 +6,15 @@ export interface PlanConfig {
   badge?: string;
   monthlyPriceUsd: number;
   yearlyMonthlyPriceUsd: number;
-  maxWorkflows: number;            // 1 Workflow = up to 5 distinct accounts (IG, TT, YT, FB, LI)
-  maxManualUploadsPerDay: number;  // Unique files allowed per day across active workflows
+  maxWorkflows: number;
+  maxManualUploadsPerDay: number;
   monthlyAiCredits: number;
 }
 
 export const PLAN_CONFIGS: Record<PlanTier, PlanConfig> = {
   scheduler: {
-    id: 'scheduler',
-    name: 'Scheduler',
+    id: "scheduler",
+    name: "Scheduler",
     monthlyPriceUsd: 9.99,
     yearlyMonthlyPriceUsd: 7.99,
     maxWorkflows: 1,
@@ -22,32 +22,32 @@ export const PLAN_CONFIGS: Record<PlanTier, PlanConfig> = {
     monthlyAiCredits: 15,
   },
   scheduler_pro: {
-    id: 'scheduler_pro',
-    name: 'Scheduler Pro',
+    id: "scheduler_pro",
+    name: "Scheduler Pro",
     monthlyPriceUsd: 16.99,
     yearlyMonthlyPriceUsd: 13.59,
     maxWorkflows: 2,
     maxManualUploadsPerDay: 6,
-    monthlyAiCredits: 15,
+    monthlyAiCredits: 30,
   },
   creator: {
-    id: 'creator',
-    name: 'Creator',
-    monthlyPriceUsd: 24.0,
-    yearlyMonthlyPriceUsd: 19.0,
+    id: "creator",
+    name: "Creator",
+    monthlyPriceUsd: 29.0,
+    yearlyMonthlyPriceUsd: 24.0,
     maxWorkflows: 1,
-    maxManualUploadsPerDay: 3,
-    monthlyAiCredits: 35,
+    maxManualUploadsPerDay: 5,
+    monthlyAiCredits: 250,
   },
   growth: {
-    id: 'growth',
-    name: 'Growth',
-    badge: 'Most Popular',
-    monthlyPriceUsd: 39.0,
-    yearlyMonthlyPriceUsd: 31.0,
+    id: "growth",
+    name: "Growth",
+    badge: "Most Popular",
+    monthlyPriceUsd: 59.0,
+    yearlyMonthlyPriceUsd: 49.0,
     maxWorkflows: 2,
-    maxManualUploadsPerDay: 6,
-    monthlyAiCredits: 60,
+    maxManualUploadsPerDay: 10,
+    monthlyAiCredits: 750,
   },
 };
 

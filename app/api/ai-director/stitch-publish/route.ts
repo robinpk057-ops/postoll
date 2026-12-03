@@ -1,15 +1,32 @@
-﻿import { NextRequest, NextResponse } from "next/server";
+﻿// Auth type: (a) user session via requireAuthenticatedUser
+import { NextRequest, NextResponse } from "next/server";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import ffmpegPath from "ffmpeg-static";
+import { z } from "zod";
+import { requireAuthenticatedUser } from "@/lib/api-guard";
+import { checkAndDeductCredits, CREDIT_COSTS, refundCredits } from "@/lib/billing/credits";
 import { createClient } from "@/lib/supabase/server";
 import { validateSafetyText } from "@/lib/safety-guardrail";
 import { alignNextSceneToRenderedClip, scoreCompletedVideo, type ManagedScene } from "@/lib/ai-director/production-manager";
+import {
+  finalizeHybridVideoWithAudioAndCaptions,
+  generateStillClipWithZoompan,
+  type HybridSceneInput,
+} from "@/lib/ai-director/hybrid-media";
 
 const STORAGE_BUCKET = process.env.SUPABASE_MEDIA_BUCKET || "reels";
 const SPEED_FACTOR = 1.08;
+
+const stitchPublishBodySchema = z
+  .object({
+    jobId: z.string().trim().min(1).max(128),
+    targetAccountIds: z.array(z.string().trim().min(1).max(128)).max(20).optional(),
+    bgmUrl: z.string().trim().url().max(2048).optional(),
+  })
+  .strict();
 
 function getFfmpegBinary(): string | null {
   const candidates = [
@@ -99,125 +116,30 @@ function extractLastFramePng(ffmpegBin: string, videoFile: string, outPng: strin
   );
 }
 
-function hasAudioStream(ffmpegBin: string, videoFile: string): boolean {
-  try {
-    execFileSync(
-      ffmpegBin,
-      ["-i", videoFile, "-map", "0:a:0", "-f", "null", "-"],
-      { stdio: "pipe" }
-    );
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function stitchAndSpeedTuneClips(params: {
-  ffmpegBin: string;
-  clipPaths: string[];
-  targetSeconds: 15 | 30;
-  workDir: string;
-}): string {
-  const { ffmpegBin, clipPaths, targetSeconds, workDir } = params;
-  const concatListPath = path.join(workDir, "concat.txt");
-  const rawMergedPath = path.join(workDir, "merged_raw.mp4");
-  const finalOutPath = path.join(workDir, "final_reel.mp4");
-
-  const listContent = clipPaths
-    .map((p) => `file '${p.replace(/\\/g, "/")}'`)
-    .join("\n");
-  fs.writeFileSync(concatListPath, listContent, "utf8");
-
-  execFileSync(
-    ffmpegBin,
-    [
-      "-y",
-      "-f",
-      "concat",
-      "-safe",
-      "0",
-      "-i",
-      concatListPath,
-      "-c:v",
-      "libx264",
-      "-preset",
-      "fast",
-      "-crf",
-      "20",
-      "-pix_fmt",
-      "yuv420p",
-      rawMergedPath,
-    ],
-    { stdio: "pipe" }
-  );
-
-  const audioPresent = hasAudioStream(ffmpegBin, rawMergedPath);
-  const videoFilter = `setpts=PTS/${SPEED_FACTOR}`;
-  const args = ["-y", "-i", rawMergedPath];
-
-  if (audioPresent) {
-    args.push(
-      "-vf",
-      videoFilter,
-      "-af",
-      `atempo=${SPEED_FACTOR}`,
-      "-t",
-      String(targetSeconds),
-      "-c:v",
-      "libx264",
-      "-preset",
-      "fast",
-      "-crf",
-      "20",
-      "-c:a",
-      "aac",
-      "-b:a",
-      "128k",
-      finalOutPath
-    );
-  } else {
-    args.push(
-      "-vf",
-      videoFilter,
-      "-an",
-      "-t",
-      String(targetSeconds),
-      "-c:v",
-      "libx264",
-      "-preset",
-      "fast",
-      "-crf",
-      "20",
-      finalOutPath
-    );
-  }
-
-  execFileSync(ffmpegBin, args, { stdio: "pipe" });
-  return finalOutPath;
-}
-
 export async function POST(req: NextRequest) {
+  const auth = await requireAuthenticatedUser(req, {
+    routeName: "ai-director-stitch-publish",
+    maxRequests: 15,
+    windowMs: 60_000,
+  });
+  if (!auth.ok) return auth.response;
+
+  const user = auth.user;
+  const supabase = auth.supabase;
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "postoll-stitch-"));
+
   try {
-    const supabase = await createClient();
-    const {
-      data: { user },
-      error: authErr,
-    } = await supabase.auth.getUser();
-
-    if (authErr || !user) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    const rawBody = await req.json().catch(() => null);
+    const parsed = stitchPublishBodySchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: "Invalid request payload.", details: parsed.error.flatten() },
+        { status: 400 }
+      );
     }
 
-    const body = await req.json();
-    const jobId = String(body?.jobId || "");
-    const selectedAccountIds: string[] = Array.isArray(body?.targetAccountIds)
-      ? body.targetAccountIds.map(String)
-      : [];
-
-    if (!jobId) {
-      return NextResponse.json({ error: "'jobId' is required" }, { status: 400 });
-    }
+    const { jobId, targetAccountIds, bgmUrl } = parsed.data;
+    const selectedAccountIds: string[] = targetAccountIds ?? [];
 
     const { data: job, error: jobErr } = await supabase
       .from("generation_jobs")
@@ -242,6 +164,7 @@ export async function POST(req: NextRequest) {
       String((storyboard as Record<string, unknown>)?.content_format || "").toLowerCase() === "image" ||
       String((job as Record<string, unknown>)?.content_format || "").toLowerCase() === "image" ||
       String((job as Record<string, unknown>)?.content_type || "").toLowerCase() === "image";
+
     let workflowRefImageUrl: string | null =
       Array.isArray(storyboard.referenceAssets) &&
       typeof storyboard.referenceAssets[0]?.url === "string"
@@ -268,14 +191,16 @@ export async function POST(req: NextRequest) {
           null;
       }
     }
+
     const scenes = Array.isArray(storyboard.scenes) ? storyboard.scenes : [];
     const targetSeconds: 15 | 30 =
       Number(job.duration_seconds || storyboard.duration_seconds) === 30 ? 30 : 15;
-    const desiredClips = targetSeconds === 30 ? 4 : 2;
+    // Hybrid mode: 1 hero clip + 3 animated stills for 30s (or 1 hero clip + 1 still for 15s)
+    const desiredScenes = targetSeconds === 30 ? 4 : 2;
     const activeScenes =
       scenes.length > 0
-        ? scenes.slice(0, desiredClips)
-        : Array.from({ length: desiredClips }, (_, idx) => ({
+        ? scenes.slice(0, desiredScenes)
+        : Array.from({ length: desiredScenes }, (_, idx) => ({
             sceneNumber: idx + 1,
             visualPrompt: storyboard.hook || storyboard.angleSummary || "Continue scene smoothly",
             narrationOrOverlayText: storyboard.voiceoverScript || "",
@@ -287,18 +212,16 @@ export async function POST(req: NextRequest) {
           s: { narration?: string; narrationOrOverlayText?: string; visualPrompt?: string },
           i: number
         ) =>
-          `Clip ${i + 1}: ${s.narration || s.narrationOrOverlayText || ""} (${s.visualPrompt || ""})`
+          `Scene ${i + 1}: ${s.narration || s.narrationOrOverlayText || ""} (${s.visualPrompt || ""})`
       )
       .join("\n");
 
-    const safety = validateSafetyText(
-      `${storyboard.caption || ""}\n${combinedScript}`
-    );
+    const safety = validateSafetyText(`${storyboard.caption || ""}\n${combinedScript}`);
     if (!safety.allowed) {
       return NextResponse.json({ error: safety.reason }, { status: 400 });
     }
 
-        if (isStaticImageMode) {
+    if (isStaticImageMode) {
       let staticImageUrl =
         typeof (storyboard as Record<string, unknown>)?.imageUrl === "string" &&
         String((storyboard as Record<string, unknown>).imageUrl).startsWith("http")
@@ -379,13 +302,22 @@ export async function POST(req: NextRequest) {
       });
     }
 
-const ffmpegBin = getFfmpegBinary();
+    const ffmpegBin = getFfmpegBinary();
     const clipPaths: string[] = [];
     const stitchedClips: Array<Record<string, unknown>> = [];
     let previousFrameUrl: string | null = null;
 
     const origin = req.nextUrl.origin;
     const cookieHeader = req.headers.get("cookie") || "";
+    const voiceEnabled = storyboard.voiceAndDialogueToggleState !== "DISABLED";
+
+    // Scene 0 = 1 Hero Clip; Scene idx > 0 = Animated Stills (zoompan)
+    const heroDurationSec = targetSeconds === 30 ? 8 : 6;
+    const stillCount = Math.max(1, activeScenes.length - 1);
+    const stillDurationSec = Math.max(
+      3,
+      Number(((targetSeconds - heroDurationSec) / stillCount).toFixed(2))
+    );
 
     for (let idx = 0; idx < activeScenes.length; idx++) {
       let sc = activeScenes[idx] as Record<string, unknown>;
@@ -395,106 +327,190 @@ const ffmpegBin = getFfmpegBinary();
           previousScene: activeScenes[idx - 1] as ManagedScene,
           nextScene: sc as unknown as ManagedScene,
           coreIdea: job.prompt || storyboard.angleSummary || "",
-          voiceEnabled: storyboard.voiceAndDialogueToggleState !== "DISABLED",
+          voiceEnabled,
         });
         sc = { ...sc, ...aligned };
         activeScenes[idx] = sc;
       }
-      const sceneNum = Number(sc.sceneNumber) || idx + 1;
-      let clipUrl = typeof sc.videoUrl === "string" && sc.videoUrl.startsWith("http")
-        ? sc.videoUrl
-        : null;
 
-      if (!clipUrl) {
-        const genRes = await fetch(`${origin}/api/generate-reel`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            ...(cookieHeader ? { cookie: cookieHeader } : {}),
-          },
-          body: JSON.stringify({
-            plan: {
-              originalRequest: job.prompt || storyboard.angleSummary || "",
-              title: storyboard.hook || "Postoll Reel",
-              concept: storyboard.angleSummary || "",
-              reelProduction: {
-                ...storyboard,
-                scenes: activeScenes,
+      const sceneNum = Number(sc.sceneNumber) || idx + 1;
+
+      if (idx === 0) {
+        let clipUrl =
+          typeof sc.videoUrl === "string" && sc.videoUrl.startsWith("http")
+            ? sc.videoUrl
+            : null;
+
+        if (!clipUrl) {
+          const heroDeduct = await checkAndDeductCredits({
+            userId: user.id,
+            cost: CREDIT_COSTS.heroClip,
+            endpoint: "/api/ai-director/stitch-publish:hero-clip",
+            provider: "openrouter_video",
+            estimatedCostUsd: 0.24,
+            metadata: { jobId, sceneNumber: sceneNum },
+          });
+          if (!heroDeduct.ok) {
+            return heroDeduct.response;
+          }
+
+          try {
+            const genRes = await fetch(`${origin}/api/generate-reel`, {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                ...(cookieHeader ? { cookie: cookieHeader } : {}),
               },
-            },
-            scene: {
-              scene: sceneNum,
-              description: String(sc.visualPrompt || sc.description || ""),
-              duration: "8 seconds",
-            },
-            reelDuration: String(targetSeconds) as "15" | "30",
-            aspectRatio: job.aspect_ratio || "9:16",
-            hasReferenceImage: Boolean(workflowRefImageUrl || storyboard.characterAndVisualAnchor),
-            referenceImageUrl: workflowRefImageUrl,
-            previousFrameUrl,
-            voiceAndDialogueEnabled: storyboard.voiceAndDialogueToggleState !== "DISABLED",
-          }),
+              body: JSON.stringify({
+                plan: {
+                  originalRequest: job.prompt || storyboard.angleSummary || "",
+                  title: storyboard.hook || "Postoll Reel",
+                  concept: storyboard.angleSummary || "",
+                  reelProduction: {
+                    ...storyboard,
+                    scenes: activeScenes,
+                  },
+                },
+                scene: {
+                  scene: sceneNum,
+                  description: String(sc.visualPrompt || sc.description || ""),
+                  duration: `${heroDurationSec} seconds`,
+                },
+                reelDuration: String(targetSeconds) as "15" | "30",
+                aspectRatio: job.aspect_ratio || "9:16",
+                hasReferenceImage: Boolean(workflowRefImageUrl || storyboard.characterAndVisualAnchor),
+                referenceImageUrl: workflowRefImageUrl,
+                previousFrameUrl: null,
+                voiceAndDialogueEnabled: voiceEnabled,
+              }),
+            });
+
+            const genJson = await genRes.json();
+            if (!genRes.ok || !genJson?.video?.url) {
+              throw new Error(genJson?.error || `Failed to generate hero clip scene ${sceneNum}.`);
+            }
+            clipUrl = String(genJson.video.url);
+          } catch (heroErr) {
+            await refundCredits({
+              userId: user.id,
+              amount: CREDIT_COSTS.heroClip,
+              endpoint: "/api/ai-director/stitch-publish:hero-clip",
+              provider: "openrouter_video",
+              reason: heroErr instanceof Error ? heroErr.message : "Hero clip failed",
+            });
+            throw heroErr;
+          }
+        }
+
+        const clipFile = path.join(workDir, `hero-clip-${sceneNum}.mp4`);
+        const clipDownload = await fetch(clipUrl);
+        if (!clipDownload.ok) {
+          throw new Error(`Failed to download hero clip ${sceneNum} from ${clipUrl}`);
+        }
+        const clipBuffer = Buffer.from(await clipDownload.arrayBuffer());
+        fs.writeFileSync(clipFile, clipBuffer);
+        clipPaths.push(clipFile);
+
+        const storedClipUrl = await uploadBufferToStorage(
+          supabase,
+          `${user.id}/${jobId}/hero-clip-${sceneNum}.mp4`,
+          clipBuffer,
+          "video/mp4"
+        );
+
+        if (ffmpegBin) {
+          try {
+            const lastFrameFile = path.join(workDir, `clip-${sceneNum}-last.png`);
+            extractLastFramePng(ffmpegBin, clipFile, lastFrameFile);
+            const frameBuffer = fs.readFileSync(lastFrameFile);
+            previousFrameUrl = await uploadBufferToStorage(
+              supabase,
+              `${user.id}/${jobId}/frame-${sceneNum}-end.png`,
+              frameBuffer,
+              "image/png"
+            );
+          } catch {
+            previousFrameUrl = null;
+          }
+        }
+
+        stitchedClips.push({
+          clipIndex: idx,
+          sceneNumber: sceneNum,
+          kind: "hero_video_clip",
+          durationSeconds: heroDurationSec,
+          visualPrompt: String(sc.visualPrompt || sc.description || ""),
+          narration: String(sc.narration || sc.narrationOrOverlayText || ""),
+          mediaUrl: storedClipUrl,
+          lastFrameUrl: previousFrameUrl,
+          combinedOrder: idx + 1,
+        });
+      } else {
+        if (!ffmpegBin) {
+          throw new Error("FFmpeg binary is required to animate still scenes in hybrid mode.");
+        }
+
+        const animatedStillPath = await generateStillClipWithZoompan({
+          ffmpegBin,
+          origin,
+          cookieHeader,
+          userId: user.id,
+          scene: sc as unknown as HybridSceneInput,
+          sceneIndex: idx,
+          aspectRatio: String(job.aspect_ratio || "9:16"),
+          durationSec: stillDurationSec,
+          referenceImageUrl: workflowRefImageUrl,
+          previousFrameUrl,
+          workDir,
         });
 
-        const genJson = await genRes.json();
-        if (!genRes.ok || !genJson?.video?.url) {
-          throw new Error(genJson?.error || `Failed to generate scene ${sceneNum}.`);
-        }
-        clipUrl = String(genJson.video.url);
-      }
+        clipPaths.push(animatedStillPath);
+        const stillBuffer = fs.readFileSync(animatedStillPath);
+        const storedStillClipUrl = await uploadBufferToStorage(
+          supabase,
+          `${user.id}/${jobId}/still-scene-${sceneNum}.mp4`,
+          stillBuffer,
+          "video/mp4"
+        );
 
-      const clipFile = path.join(workDir, `clip-${sceneNum}.mp4`);
-      const clipDownload = await fetch(clipUrl);
-      if (!clipDownload.ok) {
-        throw new Error(`Failed to download clip ${sceneNum} from ${clipUrl}`);
-      }
-      const clipBuffer = Buffer.from(await clipDownload.arrayBuffer());
-      fs.writeFileSync(clipFile, clipBuffer);
-      clipPaths.push(clipFile);
-
-      const storedClipUrl = await uploadBufferToStorage(
-        supabase,
-        `${user.id}/${jobId}/clip-${sceneNum}.mp4`,
-        clipBuffer,
-        "video/mp4"
-      );
-
-      if (ffmpegBin) {
         try {
           const lastFrameFile = path.join(workDir, `clip-${sceneNum}-last.png`);
-          extractLastFramePng(ffmpegBin, clipFile, lastFrameFile);
-          const frameBuffer = fs.readFileSync(lastFrameFile);
+          extractLastFramePng(ffmpegBin, animatedStillPath, lastFrameFile);
           previousFrameUrl = await uploadBufferToStorage(
             supabase,
             `${user.id}/${jobId}/frame-${sceneNum}-end.png`,
-            frameBuffer,
+            fs.readFileSync(lastFrameFile),
             "image/png"
           );
         } catch {
           previousFrameUrl = null;
         }
-      } else {
-        previousFrameUrl = null;
-      }
 
-      stitchedClips.push({
-        clipIndex: idx,
-        sceneNumber: sceneNum,
-        durationSeconds: 8,
-        visualPrompt: String(sc.visualPrompt || sc.description || ""),
-        narration: String(sc.narration || sc.narrationOrOverlayText || ""),
-        mediaUrl: storedClipUrl,
-        lastFrameUrl: previousFrameUrl,
-        combinedOrder: idx + 1,
-      });
+        stitchedClips.push({
+          clipIndex: idx,
+          sceneNumber: sceneNum,
+          kind: "animated_still_zoompan",
+          durationSeconds: stillDurationSec,
+          visualPrompt: String(sc.visualPrompt || sc.description || ""),
+          narration: String(sc.narration || sc.narrationOrOverlayText || ""),
+          mediaUrl: storedStillClipUrl,
+          lastFrameUrl: previousFrameUrl,
+          combinedOrder: idx + 1,
+        });
+      }
     }
 
     let finalVideoUrl: string;
     if (ffmpegBin && clipPaths.length > 0) {
-      const finalLocalPath = stitchAndSpeedTuneClips({
+      const finalLocalPath = await finalizeHybridVideoWithAudioAndCaptions({
         ffmpegBin,
         clipPaths,
         targetSeconds,
+        speedFactor: SPEED_FACTOR,
+        scenes: activeScenes as unknown as HybridSceneInput[],
+        voiceoverScript: typeof storyboard.voiceoverScript === "string" ? storyboard.voiceoverScript : undefined,
+        bgmUrl: bgmUrl ?? null,
+        userId: user.id,
         workDir,
       });
       const finalBuffer = fs.readFileSync(finalLocalPath);
@@ -527,6 +543,7 @@ const ffmpegBin = getFfmpegBinary();
       .from("generation_jobs")
       .update({
         final_video_url: finalVideoUrl,
+        render_mode: "hybrid_1hero_3stills",
         approval_status: hasRealMedia ? "approved" : "pending_media",
         status: nextJobStatus,
         target_account_ids: accountIdsToUse,
@@ -596,6 +613,7 @@ const ffmpegBin = getFfmpegBinary();
     return NextResponse.json({
       ok: true,
       hasRealMedia,
+      renderMode: "hybrid_1hero_3stills",
       finalVideoUrl,
       speedFactor: SPEED_FACTOR,
       targetSeconds,
@@ -611,5 +629,3 @@ const ffmpegBin = getFfmpegBinary();
     fs.rmSync(workDir, { recursive: true, force: true });
   }
 }
-
-

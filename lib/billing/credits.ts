@@ -7,6 +7,9 @@ export const CREDIT_COSTS = {
   caption: 1,
   storyboard: 2,
   image: 3,
+  stillScene: 3,
+  voiceover: 2,
+  heroClip: 12,
   videoClip8s: 12,
 } as const;
 
@@ -19,7 +22,6 @@ export function estimateGeminiTextCostUsd(params: {
   const outTok = Math.max(0, Number(params.outputTokens ?? 0));
   const m = params.model.toLowerCase();
 
-  // Rates per 1M tokens (USD)
   let inRate = 0.30;
   let outRate = 2.50;
   if (m.includes("pro")) {
@@ -45,6 +47,7 @@ export async function checkAndDeductCredits(params: {
   inputTokens?: number;
   outputTokens?: number;
   estimatedCostUsd?: number;
+  metadata?: Record<string, unknown>;
 }): Promise<
   | { ok: true; remainingCredits: number }
   | { ok: false; response: NextResponse }
@@ -119,6 +122,7 @@ export async function checkAndDeductCredits(params: {
       status: "success",
       credits_charged: cost,
       estimated_cost_usd: params.estimatedCostUsd ?? 0,
+      ...(params.metadata ? { metadata: params.metadata } : {}),
     });
   } catch {
     // Non-blocking audit log insert
@@ -160,6 +164,7 @@ export async function refundCredits(params: {
       status: "refunded",
       credits_charged: -amount,
       estimated_cost_usd: 0,
+      metadata: params.reason ? { reason: params.reason.slice(0, 300) } : {},
     });
   } catch {
     // Non-blocking audit log insert
@@ -173,6 +178,7 @@ export async function logApiCost(params: {
   estimatedCostUsd: number;
   creditsCharged?: number;
   status?: string;
+  metadata?: Record<string, unknown>;
 }): Promise<void> {
   const adminDb = createServiceRoleClient();
   if (!adminDb) return;
@@ -184,6 +190,7 @@ export async function logApiCost(params: {
       status: params.status || "cost_recorded",
       credits_charged: params.creditsCharged ?? 0,
       estimated_cost_usd: params.estimatedCostUsd,
+      ...(params.metadata ? { metadata: params.metadata } : {}),
     });
   } catch {
     // Non-blocking
