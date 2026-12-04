@@ -1,4 +1,4 @@
-import { safeFetch, getAllowedMediaHosts } from "@/lib/security/safeFetch";
+﻿import { safeFetch, getAllowedMediaHosts } from "@/lib/security/safeFetch";
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 
 export class PublishYouTubeError extends Error {

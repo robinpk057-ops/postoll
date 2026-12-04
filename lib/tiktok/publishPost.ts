@@ -1,4 +1,4 @@
-import { safeFetch, getAllowedMediaHosts } from "@/lib/security/safeFetch";
+﻿import { safeFetch, getAllowedMediaHosts } from "@/lib/security/safeFetch";
 import { createClient, SupabaseClient } from "@supabase/supabase-js";
 
 export class PublishTikTokError extends Error {
@@ -221,8 +221,8 @@ async function waitForPublishCompletion(
 export async function publishTikTokVideo(
   userId: string,
   contentId: string,
-  _workflowId?: string | null,
-  accountId?: string | null
+  accountId: string,
+  _workflowId?: string | null
 ): Promise<{ publishId: string; privacyLevel: string }> {
   const supabase = getSupabaseAdminClient();
 
@@ -246,24 +246,25 @@ export async function publishTikTokVideo(
     );
   }
 
-  const { data: accountRows, error: accountError } = await supabase
-    .from("accounts")
-    .select("id, user_id, account_id, access_token, refresh_token, expires_at")
-    .eq("user_id", userId)
-    .eq("platform", "tiktok");
-
-  const accountRow = accountId
-    ? accountRows?.find(
-        (row) => row.id === accountId || row.account_id === accountId
-      ) ?? accountRows?.[0]
-    : accountRows?.[0];
-
-  if (accountError || !accountRow?.access_token) {
+  if (!accountId || !accountId.trim()) {
     throw new PublishTikTokError(
-      "Connected TikTok account or access token not found. Please reconnect TikTok on /accounts."
+      "Explicit accountId is required to publish to TikTok."
     );
   }
 
+  const { data: accountRow, error: accountError } = await supabase
+    .from("accounts")
+    .select("id, user_id, account_id, access_token, refresh_token, expires_at")
+    .eq("id", accountId.trim())
+    .eq("user_id", userId)
+    .eq("platform", "tiktok")
+    .maybeSingle();
+
+  if (accountError || !accountRow?.access_token) {
+    throw new PublishTikTokError(
+      "Specified TikTok account or access token not found. Please reconnect TikTok on /accounts."
+    );
+  }
   let accessToken = accountRow.access_token as string;
 
   // Proactively refresh if expires_at is past or within 5 minutes
@@ -430,3 +431,5 @@ export async function publishTikTokVideo(
 
   return { publishId, privacyLevel };
 }
+
+

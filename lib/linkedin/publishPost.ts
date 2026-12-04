@@ -1,4 +1,4 @@
-import { safeFetch, getAllowedMediaHosts } from "@/lib/security/safeFetch";
+﻿import { safeFetch, getAllowedMediaHosts } from "@/lib/security/safeFetch";
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 
 export class PublishLinkedInError extends Error {
@@ -96,8 +96,8 @@ function isVideoUrl(url: string): boolean {
 export async function publishLinkedInPost(
   userId: string,
   contentId: string,
-  overrideWorkflowId?: string | null,
-  overrideAccountId?: string | null
+  accountId: string,
+  _overrideWorkflowId?: string | null
 ) {
   const supabase = admin();
 
@@ -112,57 +112,35 @@ export async function publishLinkedInPost(
     throw new PublishLinkedInError("Content not found.", 404, contentError);
   }
 
-  let account: {
-    id: string;
-    account_id: string;
-    account_name: string;
-    access_token: string | null;
-    refresh_token?: string | null;
-  } | null = null;
+  if (!accountId || !accountId.trim()) {
+    throw new PublishLinkedInError(
+      "Explicit accountId is required to publish to LinkedIn.",
+      400
+    );
+  }
 
   const selectFields = "id, account_id, account_name, access_token, refresh_token";
+  const { data: account, error: accountError } = await supabase
+    .from("accounts")
+    .select(selectFields)
+    .eq("id", accountId.trim())
+    .eq("user_id", userId)
+    .ilike("platform", "linkedin")
+    .maybeSingle();
 
-  if (overrideAccountId) {
-    const { data } = await supabase
-      .from("accounts")
-      .select(selectFields)
-      .eq("id", overrideAccountId)
-      .maybeSingle();
-    if (data?.access_token) account = data;
+  if (accountError) {
+    throw new PublishLinkedInError(
+      accountError.message || "Unable to load the specified LinkedIn account.",
+      500,
+      accountError
+    );
   }
 
-  const targetWorkflowId = overrideWorkflowId || content.workflow_id;
-  if (!account && targetWorkflowId) {
-    const { data: linkData } = await supabase
-      .from("workflow_accounts")
-      .select("account_id")
-      .eq("workflow_id", targetWorkflowId)
-      .ilike("platform", "linkedin")
-      .maybeSingle();
-
-    if (linkData?.account_id) {
-      const { data } = await supabase
-        .from("accounts")
-        .select(selectFields)
-        .eq("id", linkData.account_id)
-        .maybeSingle();
-      if (data?.access_token) account = data;
-    }
-  }
-
-  if (!account) {
-    const { data } = await supabase
-      .from("accounts")
-      .select(selectFields)
-      .eq("user_id", userId)
-      .ilike("platform", "linkedin")
-      .limit(1)
-      .maybeSingle();
-    if (data?.access_token) account = data;
-  }
-
-    if (!account) {
-    throw new PublishLinkedInError("No connected LinkedIn account.", 400);
+  if (!account || !account.access_token) {
+    throw new PublishLinkedInError(
+      "Specified LinkedIn account was not found or has no access token.",
+      400
+    );
   }
   const activeAccessToken = await refreshLinkedInTokenIfNeeded(supabase, account);
   account.access_token = activeAccessToken;
@@ -413,6 +391,8 @@ export async function publishLinkedInPost(
     },
   };
 }
+
+
 
 
 

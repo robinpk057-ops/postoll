@@ -1,4 +1,4 @@
-// Auth type: (b) cron secret via verifyCronSecret
+﻿// Auth type: (b) cron secret via verifyCronSecret
 import { reportProjectIncident } from "@/lib/watchdog/reportIncident";
 import { NextResponse } from "next/server";
 import {
@@ -345,16 +345,20 @@ async function runIsolatedAccountLoop(params: {
 
   for (let attempt = 1; attempt <= MAX_PUBLISH_ATTEMPTS; attempt++) {
     try {
-      if (platform === "facebook") {
-        await publishFacebookPost(userId, contentId);
+      if (!accountId) {
+        throw new Error("Missing explicit accountId for platform " + platform + " on content " + contentId);
+        }
+        const explicitAccountId = accountId;
+              if (platform === "facebook") {
+        await publishFacebookPost(userId, contentId, explicitAccountId);
       } else if (platform === "instagram") {
-        await publishInstagramPost(userId, contentId);
+        await publishInstagramPost(userId, contentId, explicitAccountId);
       } else if (platform === "youtube") {
-        await publishYouTubeVideo(userId, contentId, workflowId, accountId);
+        await publishYouTubeVideo(userId, contentId, workflowId ?? null, explicitAccountId);
       } else if (platform === "tiktok") {
-        await publishTikTokVideo(userId, contentId, workflowId, accountId);
+        await publishTikTokVideo(userId, contentId, explicitAccountId, workflowId ?? null);
       } else if (platform === "linkedin") {
-        await publishLinkedInPost(userId, contentId, workflowId, accountId);
+        await publishLinkedInPost(userId, contentId, explicitAccountId, workflowId ?? null);
       } else {
         throw new Error(`Unsupported platform: ${platform}`);
       }
@@ -1419,5 +1423,9 @@ async function insertRun(
     }).catch(() => {});
   }
 }
+
+
+
+
 
 

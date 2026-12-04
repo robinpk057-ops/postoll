@@ -1,4 +1,4 @@
-// Auth type: (a) user session via requireAuthenticatedUser
+﻿// Auth type: (a) user session via requireAuthenticatedUser
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAuthenticatedUser } from "@/lib/api-guard";
@@ -12,7 +12,8 @@ export const maxDuration = 30;
 
 const publishInstagramSchema = z
   .object({
-    contentId: z.string().trim().min(1).max(128),
+    contentId: z.string().trim().min(1),
+    accountId: z.string().trim().min(1).max(128).optional(),
   })
   .strict();
 
@@ -36,7 +37,10 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const { contentId } = parsed.data;
+  const { contentId, accountId } = parsed.data;
+  if (!accountId) {
+    return NextResponse.json({ error: "accountId is required." }, { status: 400 });
+  }
 
   const { data: ownedContent, error: contentErr } = await supabase
     .from("content")
@@ -63,7 +67,7 @@ export async function POST(request: NextRequest) {
   if (!creditRes.ok) return creditRes.response;
 
   try {
-    const result = await publishInstagramPost(user.id, contentId);
+    const result = await publishInstagramPost(user.id, contentId, accountId);
     return NextResponse.json(result);
   } catch (error) {
     console.error("Instagram publish API error:", error);
@@ -92,3 +96,4 @@ export async function POST(request: NextRequest) {
     );
   }
 }
+
