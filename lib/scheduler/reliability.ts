@@ -245,3 +245,91 @@ export function decideStaleRowRecovery(params: {
 
   return "mark_needs_review";
 }
+export interface PlanGateInput {
+  planStatus?: string | null;
+  pastDueSinceIso?: string | null;
+  now?: Date;
+  graceDays?: number;
+}
+
+export interface PlanGateResult {
+  allowed: boolean;
+  reason?: "plan_inactive";
+  detail?: string;
+}
+
+export function evaluatePlanStatusGate(input: PlanGateInput): PlanGateResult {
+  const normalized = (input.planStatus || "").trim().toLowerCase();
+  if (normalized === "active" || normalized === "trialing") {
+    return { allowed: true };
+  }
+
+  if (normalized === "past_due") {
+    const graceDays = input.graceDays ?? 5;
+    const nowMs = (input.now ?? new Date()).getTime();
+    if (!input.pastDueSinceIso) {
+      return {
+        allowed: false,
+        reason: "plan_inactive",
+        detail: "Plan status is past_due without a valid grace start timestamp.",
+      };
+    }
+    const sinceMs = Date.parse(input.pastDueSinceIso);
+    if (Number.isNaN(sinceMs)) {
+      return {
+        allowed: false,
+        reason: "plan_inactive",
+        detail: "Plan status past_due timestamp is invalid.",
+      };
+    }
+    const elapsedDays = (nowMs - sinceMs) / (24 * 60 * 60 * 1000);
+    if (elapsedDays <= graceDays) {
+      return { allowed: true };
+    }
+    return {
+      allowed: false,
+      reason: "plan_inactive",
+      detail: `Plan past_due exceeded ${graceDays}-day grace window.`,
+    };
+  }
+
+  return {
+    allowed: false,
+    reason: "plan_inactive",
+    detail: `Plan status '${normalized || "none"}' is not active or trialing.`,
+  };
+}
+
+export function isWorkflowRunnable(workflow: {
+  active?: boolean | null;
+  status?: string | null;
+  deleted_at?: string | null;
+} | null | undefined): { runnable: boolean; reason?: "paused" | "deleted" } {
+  if (!workflow) {
+    return { runnable: false, reason: "deleted" };
+  }
+  if (workflow.deleted_at) {
+    return { runnable: false, reason: "deleted" };
+  }
+  const st = (workflow.status || "").trim().toLowerCase();
+  if (workflow.active === false || st === "paused" || st === "deleted" || st === "archived") {
+    return { runnable: false, reason: "paused" };
+  }
+  return { runnable: true };
+}
+
+export function evaluateUpfrontCreditsForVideo(params: {
+  availableCredits: number;
+  requiredCredits: number;
+}): { ok: boolean; reason?: "insufficient_credits"; shortfall?: number } {
+  const avail = Number.isFinite(params.availableCredits) ? params.availableCredits : 0;
+  const req = Math.max(0, Number.isFinite(params.requiredCredits) ? params.requiredCredits : 0);
+  if (avail >= req) {
+    return { ok: true };
+  }
+  return {
+    ok: false,
+    reason: "insufficient_credits",
+    shortfall: req - avail,
+  };
+}

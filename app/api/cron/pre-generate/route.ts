@@ -1,6 +1,7 @@
 // Auth type: (b) cron secret via verifyCronSecret
 import { dispatchApprovalEmail } from "@/lib/approval";
 import { reportProjectIncident } from "@/lib/watchdog/reportIncident";
+import { evaluatePlanStatusGate, evaluateUpfrontCreditsForVideo, isWorkflowRunnable } from "@/lib/scheduler/reliability";
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 
@@ -78,6 +79,78 @@ export async function GET(req: NextRequest) {
           Math.round((slotDt.getTime() - now.getTime()) / 60_000)
         );
         const isFastTrack = minutesUntilPost <= FAST_TRACK_MINUTES;
+        const { data: wfRow } = await supabase
+          .from("workflows")
+          .select("id, user_id, active, status, deleted_at")
+          .eq("id", slot.workflow_id)
+          .maybeSingle();
+
+        const wfCheck = isWorkflowRunnable(wfRow);
+        if (!wfCheck.runnable) {
+          return;
+        }
+
+        const ownerId = slot.user_id || wfRow?.user_id;
+        if (ownerId) {
+          const { data: prof } = await supabase
+            .from("profiles")
+            .select("plan_status, updated_at, credits")
+            .eq("id", ownerId)
+            .maybeSingle();
+
+          const planCheck = evaluatePlanStatusGate({
+            planStatus: (prof as { plan_status?: string | null } | null)?.plan_status ?? "active",
+            pastDueSinceIso: (prof as { updated_at?: string | null } | null)?.updated_at ?? null,
+            now,
+            graceDays: 5,
+          });
+
+          if (!planCheck.allowed) {
+            await supabase
+              .from("workflow_schedule_slots")
+              .update({ enabled: false })
+              .eq("id", slot.id);
+
+            await reportProjectIncident({
+              fingerprint: `plan-inactive:${ownerId}`,
+              source: "watchdog_probe",
+              severity: "warning",
+              category: "billing_credits",
+              title: "Workflow Slot Paused (Plan Inactive)",
+              summary: planCheck.detail || "Plan status is inactive or past 5-day grace window.",
+              recommendedAction: "Renew or update subscription billing to resume scheduled generation.",
+              affectedRouteOrFeature: "/api/cron/pre-generate",
+              affectedUserId: ownerId,
+            }).catch(() => {});
+            return;
+          }
+
+          const estimatedVideoCredits = slot.content_type === "video" || slot.content_type === "reel" ? 25 : 0;
+          if (estimatedVideoCredits > 0) {
+            const availCredits = typeof (prof as { credits?: number } | null)?.credits === "number"
+              ? (prof as { credits: number }).credits
+              : 0;
+            const creditCheck = evaluateUpfrontCreditsForVideo({
+              availableCredits: availCredits,
+              requiredCredits: estimatedVideoCredits,
+            });
+            if (!creditCheck.ok) {
+              await reportProjectIncident({
+                fingerprint: `insufficient-credits:${ownerId}:${slot.id}`,
+                source: "watchdog_probe",
+                severity: "warning",
+                category: "billing_credits",
+                title: "Pre-Generation Skipped (Insufficient Credits)",
+                summary: `Required ${estimatedVideoCredits} credits up front for video slot, available ${availCredits} (reason: insufficient_credits).`,
+                recommendedAction: "Add credits or upgrade plan before next generation run.",
+                affectedRouteOrFeature: "/api/cron/pre-generate",
+                affectedUserId: ownerId,
+              }).catch(() => {});
+              return;
+            }
+          }
+        }
+
 
         const { data: existing } = await supabase
           .from("generation_jobs")

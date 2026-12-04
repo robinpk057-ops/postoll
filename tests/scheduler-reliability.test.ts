@@ -139,3 +139,46 @@ describe("Scheduler reliability helpers (real functions, no DB)", () => {
     ).toBe("requeue_or_fail");
   });
 });
+import {
+  evaluatePlanStatusGate,
+  evaluateUpfrontCreditsForVideo,
+  isWorkflowRunnable,
+} from "../lib/scheduler/reliability";
+
+describe("Step 3.4 plan, credits, and workflow lifecycle gates", () => {
+  it("allows active/trialing and past_due within 5-day grace, blocks after grace", () => {
+    const now = new Date("2026-12-04T12:00:00.000Z");
+    expect(evaluatePlanStatusGate({ planStatus: "active", now }).allowed).toBe(true);
+    expect(evaluatePlanStatusGate({ planStatus: "trialing", now }).allowed).toBe(true);
+    expect(
+      evaluatePlanStatusGate({
+        planStatus: "past_due",
+        pastDueSinceIso: "2026-12-01T12:00:00.000Z",
+        now,
+        graceDays: 5,
+      }).allowed
+    ).toBe(true);
+
+    const expiredGrace = evaluatePlanStatusGate({
+      planStatus: "past_due",
+      pastDueSinceIso: "2026-11-25T12:00:00.000Z",
+      now,
+      graceDays: 5,
+    });
+    expect(expiredGrace.allowed).toBe(false);
+    expect(expiredGrace.reason).toBe("plan_inactive");
+  });
+
+  it("blocks paused, expired/deleted workflows and checks whole-video credits up front", () => {
+    expect(isWorkflowRunnable({ active: false, status: "active", deleted_at: null }).runnable).toBe(false);
+    expect(isWorkflowRunnable({ active: true, status: "paused", deleted_at: null }).runnable).toBe(false);
+    expect(isWorkflowRunnable({ active: true, status: "active", deleted_at: "2026-12-01T00:00:00Z" }).runnable).toBe(false);
+    expect(isWorkflowRunnable({ active: true, status: "active", deleted_at: null }).runnable).toBe(true);
+
+    expect(evaluateUpfrontCreditsForVideo({ availableCredits: 50, requiredCredits: 50 }).ok).toBe(true);
+    const low = evaluateUpfrontCreditsForVideo({ availableCredits: 20, requiredCredits: 50 });
+    expect(low.ok).toBe(false);
+    expect(low.reason).toBe("insufficient_credits");
+    expect(low.shortfall).toBe(30);
+  });
+});
