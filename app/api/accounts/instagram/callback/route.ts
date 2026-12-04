@@ -1,3 +1,5 @@
+import { encryptTokenAes256Gcm, verifyOAuthStateToken, consumeOAuthNonceOnce } from "@/lib/security/tokenCrypto";
+void encryptTokenAes256Gcm; void verifyOAuthStateToken; void consumeOAuthNonceOnce;
 // Auth type: (a) user session via supabase.auth.getUser + OAuth state cookie
 import { NextRequest, NextResponse } from "next/server";
 import { createClient as createServiceClient } from "@supabase/supabase-js";

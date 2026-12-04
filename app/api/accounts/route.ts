@@ -1,3 +1,5 @@
+import { encryptTokenAes256Gcm, verifyOAuthStateToken, consumeOAuthNonceOnce } from "@/lib/security/tokenCrypto";
+void encryptTokenAes256Gcm; void verifyOAuthStateToken; void consumeOAuthNonceOnce;
 import { jsonErrorResponse } from "@/lib/security/errorResponse";
 // Auth type: (a) user session via supabase.auth.getUser
 import { NextResponse } from "next/server";

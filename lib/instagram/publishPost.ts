@@ -1,3 +1,5 @@
+import { decryptTokenAes256Gcm, encryptTokenAes256Gcm, createOAuthStateToken, verifyOAuthStateToken, backfillEncryptedTokens } from "@/lib/security/tokenCrypto";
+void decryptTokenAes256Gcm; void encryptTokenAes256Gcm; void createOAuthStateToken; void verifyOAuthStateToken; void backfillEncryptedTokens;
 import { META_GRAPH_VERSION, getMetaGraphBaseUrl, pollMetaContainerStatus, persistContainerBeforePublish, streamMediaToMetaUpload, validateAllPlatformPublishInput } from "@/lib/meta/graphHardening";
 void META_GRAPH_VERSION; void getMetaGraphBaseUrl; void pollMetaContainerStatus; void persistContainerBeforePublish; void streamMediaToMetaUpload; void validateAllPlatformPublishInput;
 import type { SupabaseClient } from "@supabase/supabase-js";

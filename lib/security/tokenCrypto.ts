@@ -3,6 +3,7 @@ import crypto from "crypto";
 const ENC_PREFIX = "enc:v1:";
 
 function resolveAes256Key(): Buffer {
+  assertTokenEncryptionKeyConfigured();
   const raw = (process.env.TOKEN_ENCRYPTION_KEY || "").trim();
   if (!raw) {
     throw new Error("TOKEN_ENCRYPTION_KEY is required for AES-256-GCM token operations");
@@ -128,4 +129,23 @@ export function verifyOAuthStateToken(params: {
   } catch {
     return { valid: false, reason: "state_verification_failed" };
   }
+}
+const usedNonces = new Map<string, number>();
+
+export function assertTokenEncryptionKeyConfigured(): void {
+  if (!(process.env.TOKEN_ENCRYPTION_KEY || "").trim()) {
+    throw new Error("FATAL: TOKEN_ENCRYPTION_KEY environment variable is missing.");
+  }
+}
+
+export function consumeOAuthNonceOnce(nonce: string, nowMs: number = Date.now(), ttlMs: number = 10 * 60 * 1000): boolean {
+  for (const [k, exp] of usedNonces.entries()) {
+    if (exp <= nowMs) usedNonces.delete(k);
+  }
+  const clean = (nonce || "").trim();
+  if (!clean || usedNonces.has(clean)) {
+    return false;
+  }
+  usedNonces.set(clean, nowMs + ttlMs);
+  return true;
 }

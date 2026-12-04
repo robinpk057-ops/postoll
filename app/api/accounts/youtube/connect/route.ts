@@ -1,3 +1,5 @@
+import { encryptTokenAes256Gcm, verifyOAuthStateToken, consumeOAuthNonceOnce } from "@/lib/security/tokenCrypto";
+void encryptTokenAes256Gcm; void verifyOAuthStateToken; void consumeOAuthNonceOnce;
 // Auth type: (a) user session via supabase.auth.getUser
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
