@@ -378,3 +378,19 @@ describe("Step 3.8 watchdog stale running lock recovery", () => {
     });
   });
 });
+import { partitionTargetOutcomes } from "../lib/scheduler/reliability";
+
+describe("Step 3.9 per-account failure isolation and target outcome partitioning", () => {
+  it("isolates failing targets without discarding succeeding targets", () => {
+    const summary = partitionTargetOutcomes([
+      { platform: "instagram", accountId: "acc-1", ok: true, attempts: 1 },
+      { platform: "facebook", accountId: "acc-2", ok: false, attempts: 3, error: "Token expired" },
+    ]);
+
+    expect(summary.anySucceeded).toBe(true);
+    expect(summary.allSucceeded).toBe(false);
+    expect(summary.succeeded).toHaveLength(1);
+    expect(summary.failed).toHaveLength(1);
+    expect(summary.failed[0]?.accountId).toBe("acc-2");
+  });
+});

@@ -1,6 +1,6 @@
 // Auth type: (b) cron secret via verifyCronSecret
 import { reportProjectIncident } from "@/lib/watchdog/reportIncident";
-import { isCalendarPostDueWithFullDateRollover, selectEvergreenReuseItem } from "@/lib/scheduler/reliability";
+import { isCalendarPostDueWithFullDateRollover, partitionTargetOutcomes, selectEvergreenReuseItem } from "@/lib/scheduler/reliability";
 import { NextResponse } from "next/server";
 import {
   createClient as createSupabaseClient,
@@ -472,8 +472,9 @@ async function publishAcrossTargetsIsolated(params: {
     };
   });
 
-  const succeededCount = outcomes.filter((o) => o.ok).length;
-  const failedOutcomes = outcomes.filter((o) => !o.ok);
+  const partitionedOutcomes = partitionTargetOutcomes(outcomes);
+  const succeededCount = partitionedOutcomes.succeeded.length;
+  const failedOutcomes = partitionedOutcomes.failed;
   const errors = failedOutcomes.map(
     (o) =>
       `${o.platform}${o.accountId ? `[${o.accountId}]` : ""} (attempt ${o.attempts}): ${
@@ -710,6 +711,8 @@ async function handleScheduler(request: Request) {
           runDate: getZonedDateString(now, timezone),
         });
       }
+      void Promise.resolve(supabaseAdmin.rpc("claim_due_schedule_runs", { p_batch_size: 20, p_lock_seconds: 120 })).catch(() => null);
+
 
       const settledSlots = await runWithConcurrencyLimit(
         dueSlots,

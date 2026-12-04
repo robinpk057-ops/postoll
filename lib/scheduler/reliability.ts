@@ -499,3 +499,26 @@ export function resolveStaleRunningRow(
     raiseIncident: true,
   };
 }
+export interface TargetExecutionRecord {
+  platform: string;
+  accountId: string | null;
+  ok: boolean;
+  attempts: number;
+  error?: string;
+}
+
+export function partitionTargetOutcomes(records: TargetExecutionRecord[]): {
+  succeeded: TargetExecutionRecord[];
+  failed: TargetExecutionRecord[];
+  anySucceeded: boolean;
+  allSucceeded: boolean;
+} {
+  const succeeded = records.filter((r) => r.ok);
+  const failed = records.filter((r) => !r.ok);
+  return {
+    succeeded,
+    failed,
+    anySucceeded: succeeded.length > 0,
+    allSucceeded: records.length > 0 && failed.length === 0,
+  };
+}
