@@ -1436,18 +1436,11 @@ async function handleScheduler(request: Request) {
 
 function isAuthReconnectError(message: string): boolean {
   const m = (message || "").toLowerCase();
-  return (
-    m.includes("invalid_grant") ||
-    m.includes("token refresh failed") ||
-    m.includes("reconnect") ||
-    m.includes("no refresh_token") ||
-    m.includes("oauth") ||
-    m.includes("unauthorized") ||
-    m.includes("401") ||
-    m.includes("190") ||
-    m.includes("revoked") ||
-    m.includes("expired")
-  );
+  const hasMetaCode = /\b(190|102)\b/.test(m);
+  const hasMetaSubcode = /\b(458|459|460|463|467)\b/.test(m);
+  const hasGoogleInvalidGrant = m.includes("invalid_grant");
+  const hasLinkedIn401 = /\blinkedin\b.*\b401\b|\b401\b.*\blinkedin\b/.test(m);
+  return (hasMetaCode && (hasMetaSubcode || m.includes("oauth") || m.includes("token"))) || hasGoogleInvalidGrant || hasLinkedIn401;
 }
 
 async function flagAccountReconnectNeeded(
@@ -1457,28 +1450,13 @@ async function flagAccountReconnectNeeded(
   accountId: string | null,
   reason: string
 ) {
-  if (!isAuthReconnectError(reason)) return;
-
+  if (!isAuthReconnectError(reason) || !accountId) return;
   try {
-    if (accountId) {
-      await supabaseAdmin
-        .from("accounts")
-        .update({ connected: false })
-        .eq("id", accountId)
-        .eq("user_id", userId);
-
-      await supabaseAdmin
-        .from("accounts")
-        .update({ connected: false })
-        .eq("user_id", userId)
-        .eq("account_id", accountId);
-    } else if (platform) {
-      await supabaseAdmin
-        .from("accounts")
-        .update({ connected: false })
-        .eq("user_id", userId)
-        .ilike("platform", platform);
-    }
+    await supabaseAdmin
+      .from("accounts")
+      .update({ connected: false, needs_reauth: true })
+      .eq("id", accountId)
+      .eq("user_id", userId);
   } catch (err) {
     console.error("Failed to flag account reconnect state:", err);
   }
