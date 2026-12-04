@@ -1,13 +1,34 @@
-﻿import { NextRequest, NextResponse } from "next/server";
+// Auth type: (a) user session (admin-only via verifyAdminRequest)
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
+import { checkRateLimit, getClientIp } from "@/lib/security";
 import {
   createServiceRoleClient,
+  isSameOrigin,
+  recordAdminAudit,
   verifyAdminRequest,
 } from "@/lib/security/guards";
 
 export const dynamic = "force-dynamic";
 
+const watchdogPatchSchema = z
+  .object({
+    id: z.string().trim().min(1).max(128),
+    status: z.enum(["open", "acknowledged", "resolved"]),
+  })
+  .strict();
+
 export async function GET(req: NextRequest) {
+  const ip = getClientIp(req.headers);
+  const rl = await checkRateLimit(`admin-watchdog-get:${ip}`, 60, 60_000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: "Too many requests. Please slow down." },
+      { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
+    );
+  }
+
   const auth = await verifyAdminRequest();
   if (!auth.ok) {
     return NextResponse.json({ error: auth.error }, { status: auth.status });
@@ -39,7 +60,7 @@ export async function GET(req: NextRequest) {
       incidents: [],
       summary: { open: 0, acknowledged: 0, resolved: 0, criticalOpen: 0 },
       tableReady: false,
-      warning: error.message,
+      warning: "Unable to query incidents table.",
     });
   }
 
@@ -61,31 +82,40 @@ export async function GET(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
+  if (!isSameOrigin(req)) {
+    return NextResponse.json({ error: "Invalid request origin" }, { status: 403 });
+  }
+
+  const ip = getClientIp(req.headers);
+  const rl = await checkRateLimit(`admin-watchdog-patch:${ip}`, 30, 60_000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: "Too many requests. Please slow down." },
+      { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
+    );
+  }
+
   const auth = await verifyAdminRequest();
   if (!auth.ok) {
     return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
 
-  let body: { id?: unknown; status?: unknown };
+  let rawBody: unknown;
   try {
-    body = await req.json();
+    rawBody = await req.json();
   } catch {
     return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
   }
 
-  const id = typeof body.id === "string" ? body.id.trim() : "";
-  const status = typeof body.status === "string" ? body.status.trim() : "";
-
-  if (
-    !id ||
-    (status !== "open" && status !== "acknowledged" && status !== "resolved")
-  ) {
+  const parsed = watchdogPatchSchema.safeParse(rawBody);
+  if (!parsed.success) {
     return NextResponse.json(
       { error: "Valid incident id and status are required" },
       { status: 400 }
     );
   }
 
+  const { id, status } = parsed.data;
   const db = createServiceRoleClient() ?? (await createClient());
   const { error } = await db
     .from("watchdog_incidents")
@@ -93,8 +123,17 @@ export async function PATCH(req: NextRequest) {
     .eq("id", id);
 
   if (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    console.error("Admin watchdog PATCH error:", error);
+    return NextResponse.json({ error: "Failed to update incident." }, { status: 500 });
   }
+
+  await recordAdminAudit({
+    actorUserId: auth.actor.userId,
+    action: "watchdog.incident.status",
+    targetType: "watchdog_incidents",
+    targetId: id,
+    details: { status },
+  });
 
   return NextResponse.json({ ok: true, id, status });
 }
