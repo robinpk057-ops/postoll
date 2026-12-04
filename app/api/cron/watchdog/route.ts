@@ -4,6 +4,7 @@ import { createClient } from "@supabase/supabase-js";
 import type { WatchdogIncidentDraft, WatchdogRunReport } from "@/lib/watchdog/types";
 import { sendWatchdogAlertEmail } from "@/lib/watchdog/mailer";
 import { enforceExpiredSubscriptions } from "@/lib/billing/ledger";
+import { resolveStaleRunningRow } from "@/lib/scheduler/reliability";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -158,6 +159,80 @@ async function handleWatchdog(req: NextRequest) {
   } catch (e) {
     warnings.push(`overdue_scheduled_content error: ${e instanceof Error ? e.message : "unknown"}`);
   }
+  checksRun.push("stale_running_locked_rows");
+  try {
+    const nowIso = now.toISOString();
+    const { data: stuckRuns, error: stuckErr } = await supabase
+      .from("workflow_schedule_runs")
+      .select("id, schedule_slot_id, workflow_id, content_id, platform_post_id, locked_until")
+      .eq("status", "running")
+      .not("locked_until", "is", null)
+      .lt("locked_until", nowIso)
+      .limit(50);
+
+    if (stuckErr) {
+      warnings.push(`stale_running_locked_rows check skipped: ${stuckErr.message}`);
+    } else if (stuckRuns && stuckRuns.length > 0) {
+      let needsReviewCount = 0;
+      let reconciledPublishedCount = 0;
+
+      for (const run of stuckRuns) {
+        let hasPublicationRecord = false;
+        if (run.content_id) {
+          const { data: pubRows } = await supabase
+            .from("publications")
+            .select("id")
+            .eq("content_id", run.content_id)
+            .limit(1);
+          hasPublicationRecord = Boolean(pubRows && pubRows.length > 0);
+        }
+
+        const decision = resolveStaleRunningRow({
+          id: String(run.id),
+          status: "running",
+          lockedUntilIso: run.locked_until ? String(run.locked_until) : null,
+          platformPostId: run.platform_post_id ? String(run.platform_post_id) : null,
+          hasPublicationRecord,
+          now,
+        });
+
+        if (decision.action === "mark_published") {
+          await supabase
+            .from("workflow_schedule_runs")
+            .update({ status: "published", locked_until: null })
+            .eq("id", run.id);
+          reconciledPublishedCount += 1;
+        } else if (decision.action === "mark_needs_review") {
+          await supabase
+            .from("workflow_schedule_runs")
+            .update({ status: "needs_review", locked_until: null })
+            .eq("id", run.id);
+          needsReviewCount += 1;
+        }
+      }
+
+      if (reconciledPublishedCount > 0) {
+        warnings.push(`reconciled ${reconciledPublishedCount} stale running row(s) with existing post/publication as published`);
+      }
+
+      if (needsReviewCount > 0) {
+        incidents.push({
+          fingerprint: "watchdog:stale_running_locked_rows_needs_review",
+          source: "watchdog_probe",
+          severity: "critical",
+          category: "publishing",
+          title: `${needsReviewCount} stuck running row(s) with expired lock marked needs_review`,
+          summary: `Found ${needsReviewCount} workflow_schedule_runs row(s) stuck in running past locked_until with no platform_post_id or publications record; marked needs_review.`,
+          recommendedAction:
+            "Inspect stuck workflow execution and manually retry or resolve rows in needs_review.",
+          affectedRouteOrFeature: "/api/cron/watchdog",
+        });
+      }
+    }
+  } catch (e) {
+    warnings.push(`stale_running_locked_rows error: ${e instanceof Error ? e.message : "unknown"}`);
+  }
+
 
   checksRun.push("recent_failed_runs");
   try {

@@ -328,3 +328,53 @@ describe("Step 3.7 storage verification and no base64 media URLs", () => {
     expect(missing).toBe(false);
   });
 });
+import { resolveStaleRunningRow } from "../lib/scheduler/reliability";
+
+describe("Step 3.8 watchdog stale running lock recovery", () => {
+  it("reconciles as published if platform_post_id or publications record exists, else marks needs_review and raises incident", () => {
+    const now = new Date("2026-12-04T16:00:00.000Z");
+    const expiredLock = "2026-12-04T15:30:00.000Z";
+
+    const byPostId = resolveStaleRunningRow({
+      id: "row-1",
+      status: "running",
+      lockedUntilIso: expiredLock,
+      platformPostId: "ig_12345",
+      hasPublicationRecord: false,
+      now,
+    });
+    expect(byPostId).toEqual({
+      stale: true,
+      action: "mark_published",
+      raiseIncident: false,
+    });
+
+    const byPubRecord = resolveStaleRunningRow({
+      id: "row-2",
+      status: "running",
+      lockedUntilIso: expiredLock,
+      platformPostId: null,
+      hasPublicationRecord: true,
+      now,
+    });
+    expect(byPubRecord).toEqual({
+      stale: true,
+      action: "mark_published",
+      raiseIncident: false,
+    });
+
+    const unposted = resolveStaleRunningRow({
+      id: "row-3",
+      status: "running",
+      lockedUntilIso: expiredLock,
+      platformPostId: null,
+      hasPublicationRecord: false,
+      now,
+    });
+    expect(unposted).toEqual({
+      stale: true,
+      action: "mark_needs_review",
+      raiseIncident: true,
+    });
+  });
+});

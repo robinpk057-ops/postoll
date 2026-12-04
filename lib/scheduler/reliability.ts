@@ -452,3 +452,50 @@ export async function verifyStoredObjectExists(params: {
   }
   return res.data.some((item) => item.name === params.objectName);
 }
+export interface StaleRunningRecoveryInput {
+  id: string;
+  status?: string | null;
+  lockedUntilIso?: string | null;
+  platformPostId?: string | null;
+  hasPublicationRecord: boolean;
+  now?: Date;
+}
+
+export interface StaleRunningRecoveryDecision {
+  stale: boolean;
+  action: "none" | "mark_published" | "mark_needs_review";
+  raiseIncident: boolean;
+}
+
+export function resolveStaleRunningRow(
+  input: StaleRunningRecoveryInput
+): StaleRunningRecoveryDecision {
+  const st = (input.status || "").trim().toLowerCase();
+  if (st !== "running" || !input.lockedUntilIso) {
+    return { stale: false, action: "none", raiseIncident: false };
+  }
+
+  const lockedMs = Date.parse(input.lockedUntilIso);
+  const nowMs = (input.now ?? new Date()).getTime();
+  if (Number.isNaN(lockedMs) || lockedMs >= nowMs) {
+    return { stale: false, action: "none", raiseIncident: false };
+  }
+
+  const alreadyPosted =
+    Boolean(input.platformPostId && input.platformPostId.trim()) ||
+    input.hasPublicationRecord;
+
+  if (alreadyPosted) {
+    return {
+      stale: true,
+      action: "mark_published",
+      raiseIncident: false,
+    };
+  }
+
+  return {
+    stale: true,
+    action: "mark_needs_review",
+    raiseIncident: true,
+  };
+}
