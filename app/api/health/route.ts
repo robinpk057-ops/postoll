@@ -8,10 +8,7 @@ export async function GET() {
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
   if (!supabaseUrl || !serviceKey) {
-    return NextResponse.json(
-      { status: "degraded", lastHeartbeatAgeSeconds: null },
-      { status: 503 }
-    );
+    return NextResponse.json({ status: "degraded", lastHeartbeatAgeSeconds: null }, { status: 503, headers: { "Cache-Control": "public, max-age=15, s-maxage=15" } });
   }
 
   try {
@@ -21,10 +18,7 @@ export async function GET() {
 
     const { error: dbErr } = await supabase.from("profiles").select("id").limit(1);
     if (dbErr) {
-      return NextResponse.json(
-        { status: "degraded", lastHeartbeatAgeSeconds: null },
-        { status: 503 }
-      );
+      return NextResponse.json({ status: "degraded", lastHeartbeatAgeSeconds: null }, { status: 503, headers: { "Cache-Control": "public, max-age=15, s-maxage=15" } });
     }
 
     const { data: hbRow } = await supabase
@@ -39,17 +33,8 @@ export async function GET() {
       : null;
 
     const healthy = ageSeconds !== null && ageSeconds <= 15 * 60;
-    return NextResponse.json(
-      {
-        status: healthy ? "ok" : "degraded",
-        lastHeartbeatAgeSeconds: ageSeconds,
-      },
-      { status: healthy ? 200 : 503 }
-    );
+    return NextResponse.json({ status: healthy ? "ok" : "degraded", lastHeartbeatAgeSeconds: ageSeconds }, { status: healthy ? 200 : 503, headers: { "Cache-Control": "public, max-age=15, s-maxage=15" } });
   } catch {
-    return NextResponse.json(
-      { status: "degraded", lastHeartbeatAgeSeconds: null },
-      { status: 503 }
-    );
+    return NextResponse.json({ status: "degraded", lastHeartbeatAgeSeconds: null }, { status: 503, headers: { "Cache-Control": "public, max-age=15, s-maxage=15" } });
   }
 }
