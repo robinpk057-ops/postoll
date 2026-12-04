@@ -385,7 +385,7 @@ async function runIsolatedAccountLoop(params: {
 
   for (let attempt = 1; attempt <= MAX_PUBLISH_ATTEMPTS; attempt++) {
     try {
-      const vCheck = validateAllPlatformPublishInput({ platform, accountId, mediaUrl: "https://placeholder.invalid/media" });
+      const vCheck = validateAllPlatformPublishInput({ platform, accountId, mediaUrl: (claimedContent as { image_url?: string | null }).image_url ?? null, caption: (claimedContent as { caption?: string | null }).caption ?? null });
       if (!accountId || !vCheck.ok) {
         throw new Error("Missing explicit accountId for platform " + platform + " on content " + contentId);
         }
