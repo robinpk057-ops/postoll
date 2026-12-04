@@ -1,4 +1,4 @@
-﻿// Auth type: (a) user session (admin-only via verifyAdminRequest)
+// Auth type: (a) user session (admin-only via verifyAdminRequest)
 import { NextResponse } from "next/server";
 import { GoogleGenAI } from "@google/genai";
 import { z } from "zod";
@@ -14,7 +14,7 @@ const testGeminiImageBodySchema = z
 
 export async function POST(req: Request) {
   const ip = getClientIp(req.headers);
-  const rl = checkRateLimit(`test-gemini-image:${ip}`, 10, 60_000);
+  const rl = await checkRateLimit(`test-gemini-image:${ip}`, 10, 60_000);
   if (!rl.allowed) {
     return NextResponse.json(
       { error: "Too many requests. Please slow down." },

@@ -1,4 +1,4 @@
-﻿import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { checkRateLimit, getClientIp } from "@/lib/security";
 
@@ -11,7 +11,7 @@ export async function requireAuthenticatedUser(
   const maxReq = options?.maxRequests ?? 30;
   const winMs = options?.windowMs ?? 60_000;
 
-  const rl = checkRateLimit(routeKey, maxReq, winMs);
+  const rl = await checkRateLimit(routeKey, maxReq, winMs);
   if (!rl.allowed) {
     return {
       ok: false as const,
