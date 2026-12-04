@@ -1,4 +1,4 @@
-export const META_GRAPH_VERSION = (process.env.META_GRAPH_VERSION || "v21.0").trim() || "v21.0";
+export const META_GRAPH_VERSION = (process.env.META_GRAPH_VERSION || "v25.0").trim() || "v25.0";
 
 export function getMetaGraphBaseUrl(version: string = META_GRAPH_VERSION): string {
   const cleanVer = version.replace(/^\/+|\/+$/g, "");
@@ -49,8 +49,8 @@ export async function pollMetaContainerStatus(params: {
   fetcher?: typeof fetch;
 }): Promise<{ ready: boolean; statusCode: string }> {
   const fetcher = params.fetcher ?? fetch;
-  const maxAttempts = params.maxAttempts ?? 12;
-  const intervalMs = params.intervalMs ?? 2500;
+  const maxAttempts = params.maxAttempts ?? 60;
+  const intervalMs = params.intervalMs ?? 5000;
   const baseUrl = getMetaGraphBaseUrl();
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
