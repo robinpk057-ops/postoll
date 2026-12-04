@@ -968,7 +968,8 @@ async function handleScheduler(request: Request) {
                 };
               }
 
-              const published = (allContent ?? [])\n                  .filter((row) => row.status === "published")
+              const published = (allContent ?? [])
+                  .filter((row) => row.status === "published")
                 .sort((a, b) =>
                   String(b.created_at).localeCompare(String(a.created_at))
                 );
