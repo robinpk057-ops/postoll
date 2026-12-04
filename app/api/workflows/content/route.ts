@@ -1,43 +1,37 @@
+// Auth type: (a) user session via supabase.auth.getUser
 import { NextResponse } from "next/server";
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
+import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
+import { checkRateLimit, getClientIp } from "@/lib/security";
 
-/*
- * ================================================================
- * REGISTER UPLOADED CONTENT
- * ================================================================
- *
- * The browser now uploads files DIRECTLY to Supabase Storage
- * (see the client-side change in review/page.tsx), instead of
- * sending the file bytes through this route.
- *
- * Vercel serverless functions have a small, non-configurable
- * request body limit — video files routinely exceed it, which
- * is exactly what caused the 413 "Payload Too Large" errors.
- *
- * This route only ever receives a small JSON payload: which
- * file path was just uploaded, and which workflow it belongs
- * to. It verifies ownership and creates the linked `content`
- * row — the actual bytes never pass through this function.
- */
+const registerContentSchema = z
+  .object({
+    workflowId: z.string().trim().min(1).max(128),
+    filePath: z.string().trim().min(1).max(512),
+    fileType: z.enum(["post", "reel"]),
+    uploadDescription: z.string().max(4000).nullable().optional(),
+  })
+  .strict();
 
-type RegisterRequest = {
-  workflowId?: string;
-  filePath?: string;
-  fileType?: "post" | "reel";
-  uploadDescription?: string | null;
-};
+const rollbackContentSchema = z
+  .object({
+    contentIds: z.array(z.string().trim().min(1).max(128)).max(100).optional().default([]),
+  })
+  .strict();
 
 export async function POST(request: Request) {
   try {
-    /*
-     * ------------------------------------------------------------
-     * AUTHENTICATION
-     * ------------------------------------------------------------
-     */
+    const ip = getClientIp(request.headers);
+    const rl = await checkRateLimit(`workflows-content-post:${ip}`, 40, 60_000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: "Too many requests. Please slow down." },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
+      );
+    }
 
     const supabase = await createClient();
-
     const {
       data: { user },
       error: userError,
@@ -50,12 +44,6 @@ export async function POST(request: Request) {
       );
     }
 
-    /*
-     * ------------------------------------------------------------
-     * ENVIRONMENT
-     * ------------------------------------------------------------
-     */
-
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
     const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
@@ -66,62 +54,23 @@ export async function POST(request: Request) {
       );
     }
 
-    /*
-     * ------------------------------------------------------------
-     * REQUEST BODY
-     * ------------------------------------------------------------
-     */
-
-    const body = (await request.json()) as RegisterRequest;
-
-    const workflowId = body.workflowId?.trim();
-    const filePath = body.filePath?.trim();
-    const fileType = body.fileType;
-
-    if (!workflowId) {
+    const rawBody: unknown = await request.json().catch(() => null);
+    const parsed = registerContentSchema.safeParse(rawBody);
+    if (!parsed.success) {
       return NextResponse.json(
-        { error: "workflowId is required." },
+        { error: "workflowId, filePath, and valid fileType ('post' or 'reel') are required." },
         { status: 400 }
       );
     }
 
-    if (!filePath) {
-      return NextResponse.json(
-        { error: "filePath is required." },
-        { status: 400 }
-      );
-    }
+    const { workflowId, filePath, fileType, uploadDescription } = parsed.data;
 
-    if (fileType !== "post" && fileType !== "reel") {
-      return NextResponse.json(
-        { error: "fileType must be 'post' or 'reel'." },
-        { status: 400 }
-      );
-    }
-
-    /*
-     * ------------------------------------------------------------
-     * SECURITY CHECK
-     * ------------------------------------------------------------
-     *
-     * The uploaded file's path must start with this user's own
-     * ID — this is the same prefix the storage upload policy
-     * enforces, checked again here so a forged filePath pointing
-     * at someone else's files can't be registered as content.
-     */
-
-    if (!filePath.startsWith(`${user.id}/`)) {
+    if (filePath.includes("..") || !filePath.startsWith(`${user.id}/`)) {
       return NextResponse.json(
         { error: "That file path does not belong to this account." },
         { status: 403 }
       );
     }
-
-    /*
-     * ------------------------------------------------------------
-     * SUPABASE ADMIN CLIENT
-     * ------------------------------------------------------------
-     */
 
     const supabaseAdmin = createSupabaseClient(
       supabaseUrl,
@@ -134,12 +83,6 @@ export async function POST(request: Request) {
       }
     );
 
-    /*
-     * ------------------------------------------------------------
-     * VERIFY WORKFLOW OWNERSHIP
-     * ------------------------------------------------------------
-     */
-
     const {
       data: workflowRow,
       error: workflowLookupError,
@@ -151,34 +94,19 @@ export async function POST(request: Request) {
       .maybeSingle();
 
     if (workflowLookupError) {
+      console.error("Register content workflow lookup error:", workflowLookupError);
       return NextResponse.json(
-        {
-          error:
-            workflowLookupError.message ||
-            "Unable to verify workflow.",
-        },
+        { error: "Unable to verify workflow." },
         { status: 500 }
       );
     }
 
     if (!workflowRow) {
       return NextResponse.json(
-        {
-          error:
-            "Workflow was not found or does not belong to this account.",
-        },
+        { error: "Workflow was not found or does not belong to this account." },
         { status: 404 }
       );
     }
-
-    /*
-     * ------------------------------------------------------------
-     * VERIFY THE FILE ACTUALLY EXISTS IN STORAGE
-     * ------------------------------------------------------------
-     *
-     * Guards against registering a content row for a path the
-     * browser claims to have uploaded but didn't.
-     */
 
     const lastSlash = filePath.lastIndexOf("/");
     const folder = filePath.slice(0, lastSlash);
@@ -190,12 +118,9 @@ export async function POST(request: Request) {
         .list(folder, { search: fileName });
 
     if (listError) {
+      console.error("Register content storage list error:", listError);
       return NextResponse.json(
-        {
-          error:
-            listError.message ||
-            "Unable to verify the uploaded file.",
-        },
+        { error: "Unable to verify the uploaded file." },
         { status: 500 }
       );
     }
@@ -206,19 +131,10 @@ export async function POST(request: Request) {
 
     if (!fileExists) {
       return NextResponse.json(
-        {
-          error:
-            "The uploaded file could not be found in storage.",
-        },
+        { error: "The uploaded file could not be found in storage." },
         { status: 400 }
       );
     }
-
-    /*
-     * ------------------------------------------------------------
-     * GET PUBLIC URL + CREATE CONTENT ROW
-     * ------------------------------------------------------------
-     */
 
     const { data: publicUrlData } = supabaseAdmin.storage
       .from("postoll-media")
@@ -241,7 +157,7 @@ export async function POST(request: Request) {
           image_direction: null,
           plan: null,
           image_url: publicUrl,
-          caption: body.uploadDescription || null,
+          caption: uploadDescription || null,
           hashtags: [],
           status: "queued",
           published_at: null,
@@ -250,12 +166,9 @@ export async function POST(request: Request) {
         .single();
 
     if (contentError) {
+      console.error("Register content insert error:", contentError);
       return NextResponse.json(
-        {
-          error:
-            contentError.message ||
-            "Failed to save content record.",
-        },
+        { error: "Failed to save content record." },
         { status: 500 }
       );
     }
@@ -266,34 +179,25 @@ export async function POST(request: Request) {
     });
   } catch (error) {
     console.error("Register content API error:", error);
-
     return NextResponse.json(
-      {
-        error:
-          error instanceof Error
-            ? error.message
-            : "Unable to register uploaded content.",
-      },
+      { error: "Unable to register uploaded content." },
       { status: 500 }
     );
   }
 }
 
-/*
- * ================================================================
- * ROLLBACK — DELETE REGISTERED CONTENT
- * ================================================================
- *
- * Used by activateWorkflow() if a later step in the same
- * activation fails after some content has already been
- * registered — lets the client clean up without needing its own
- * delete access to the content table.
- */
-
 export async function DELETE(request: Request) {
   try {
-    const supabase = await createClient();
+    const ip = getClientIp(request.headers);
+    const rl = await checkRateLimit(`workflows-content-delete:${ip}`, 40, 60_000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: "Too many requests. Please slow down." },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
+      );
+    }
 
+    const supabase = await createClient();
     const {
       data: { user },
       error: userError,
@@ -316,12 +220,16 @@ export async function DELETE(request: Request) {
       );
     }
 
-    const body = (await request.json()) as {
-      contentIds?: string[];
-    };
+    const rawBody: unknown = await request.json().catch(() => null);
+    const parsed = rollbackContentSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: "Invalid rollback payload." },
+        { status: 400 }
+      );
+    }
 
-    const contentIds = body.contentIds ?? [];
-
+    const contentIds = parsed.data.contentIds;
     if (contentIds.length === 0) {
       return NextResponse.json({ success: true });
     }
@@ -344,8 +252,9 @@ export async function DELETE(request: Request) {
       .eq("user_id", user.id);
 
     if (error) {
+      console.error("Rollback content delete error:", error);
       return NextResponse.json(
-        { error: error.message },
+        { error: "Unable to roll back content." },
         { status: 500 }
       );
     }
@@ -353,14 +262,8 @@ export async function DELETE(request: Request) {
     return NextResponse.json({ success: true });
   } catch (error) {
     console.error("Rollback content API error:", error);
-
     return NextResponse.json(
-      {
-        error:
-          error instanceof Error
-            ? error.message
-            : "Unable to roll back content.",
-      },
+      { error: "Unable to roll back content." },
       { status: 500 }
     );
   }

@@ -1,4 +1,4 @@
-﻿// Auth type: (a) user session via requireAuthenticatedUser
+// Auth type: (a) user session via requireAuthenticatedUser
 import { NextRequest, NextResponse } from "next/server";
 import OpenAI from "openai";
 import { z } from "zod";
@@ -105,6 +105,49 @@ export async function POST(request: NextRequest) {
   });
   if (!auth.ok) return auth.response;
 
+  const rawBody: unknown = await request.json().catch(() => null);
+  const parsed = generateScriptBodySchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: "Invalid request payload.", details: parsed.error.flatten() },
+      { status: 400 }
+    );
+  }
+
+  const body = parsed.data;
+  const contentDescription = cleanString(body.contentDescription);
+  const formats = cleanStringArray(body.formats);
+  const styles = cleanStringArray(body.styles);
+  const targetCountries = cleanStringArray(body.targetCountries);
+  const language = cleanString(body.language) || "English";
+  const videoLanguage = cleanString(body.videoLanguage) || language;
+  const brandName = cleanString(body.brandName);
+  const source = cleanString(body.source);
+
+  const wantsReel =
+    body.enableReel === true ||
+    formats.some((format) => format.toLowerCase() === "reel");
+
+  const wantsPost =
+    body.enablePost === true ||
+    formats.some((format) => format.toLowerCase() === "post");
+
+  if (!wantsReel && !wantsPost) {
+    return NextResponse.json(
+      { error: "Please select at least one content type: Post or Reel." },
+      { status: 400 }
+    );
+  }
+
+  const apiKey = process.env.OPENAI_API_KEY?.trim();
+  if (!apiKey) {
+    console.error("workflows/generate-script error: OPENAI_API_KEY is not configured");
+    return NextResponse.json(
+      { error: "Script generation service is not configured." },
+      { status: 500 }
+    );
+  }
+
   const creditCost = CREDIT_COSTS.caption;
   const deducted = await checkAndDeductCredits({
     userId: auth.user.id,
@@ -116,69 +159,6 @@ export async function POST(request: NextRequest) {
   if (!deducted.ok) return deducted.response;
 
   try {
-    const apiKey = process.env.OPENAI_API_KEY?.trim();
-    if (!apiKey) {
-      await refundCredits({
-        userId: auth.user.id,
-        amount: creditCost,
-        endpoint: "/api/workflows/generate-script",
-        provider: "openai",
-        reason: "OPENAI_API_KEY is not configured",
-      });
-      return NextResponse.json(
-        { error: "OPENAI_API_KEY is not configured." },
-        { status: 500 }
-      );
-    }
-
-    const rawBody: unknown = await request.json().catch(() => null);
-    const parsed = generateScriptBodySchema.safeParse(rawBody);
-    if (!parsed.success) {
-      await refundCredits({
-        userId: auth.user.id,
-        amount: creditCost,
-        endpoint: "/api/workflows/generate-script",
-        provider: "openai",
-        reason: "Invalid request payload",
-      });
-      return NextResponse.json(
-        { error: "Invalid request payload.", details: parsed.error.flatten() },
-        { status: 400 }
-      );
-    }
-
-    const body = parsed.data;
-    const contentDescription = cleanString(body.contentDescription);
-    const formats = cleanStringArray(body.formats);
-    const styles = cleanStringArray(body.styles);
-    const targetCountries = cleanStringArray(body.targetCountries);
-    const language = cleanString(body.language) || "English";
-    const videoLanguage = cleanString(body.videoLanguage) || language;
-    const brandName = cleanString(body.brandName);
-    const source = cleanString(body.source);
-
-    const wantsReel =
-      body.enableReel === true ||
-      formats.some((format) => format.toLowerCase() === "reel");
-
-    const wantsPost =
-      body.enablePost === true ||
-      formats.some((format) => format.toLowerCase() === "post");
-
-    if (!wantsReel && !wantsPost) {
-      await refundCredits({
-        userId: auth.user.id,
-        amount: creditCost,
-        endpoint: "/api/workflows/generate-script",
-        provider: "openai",
-        reason: "No content type selected",
-      });
-      return NextResponse.json(
-        { error: "Please select at least one content type: Post or Reel." },
-        { status: 400 }
-      );
-    }
-
     const context = [
       `Content request:\n${contentDescription}`,
       `Source:\n${source || "ai_generated"}`,
@@ -279,6 +259,7 @@ Return ONLY valid JSON:
       postScript: result.postScript,
     });
   } catch (error: unknown) {
+    console.error("workflows/generate-script error:", error);
     await refundCredits({
       userId: auth.user.id,
       amount: creditCost,
@@ -287,11 +268,8 @@ Return ONLY valid JSON:
       reason: error instanceof Error ? error.message : "Script generation failed",
     });
 
-    const message =
-      error instanceof Error ? error.message : "Unable to generate workflow scripts.";
-
     return NextResponse.json(
-      { success: false, error: message },
+      { success: false, error: "Unable to generate workflow scripts." },
       { status: 500 }
     );
   }

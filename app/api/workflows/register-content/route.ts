@@ -1,19 +1,33 @@
-﻿import crypto from "crypto";
+// Auth type: (a) user session via supabase.auth.getUser
+import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
+import { checkRateLimit, getClientIp } from "@/lib/security";
 import { generateCaptionFromIdea } from "@/lib/ai/generateCaption";
 
 export const maxDuration = 30;
 
-type RegisterBody = {
-  workflowId: string;
-  filePath: string;
-  fileType: "post" | "reel";
-  uploadDescription?: string | null;
-};
+const registerContentSchema = z
+  .object({
+    workflowId: z.string().trim().min(1).max(128),
+    filePath: z.string().trim().min(1).max(512),
+    fileType: z.enum(["post", "reel"]),
+    uploadDescription: z.string().max(4000).nullable().optional(),
+  })
+  .strict();
 
 export async function POST(req: NextRequest) {
   try {
+    const ip = getClientIp(req.headers);
+    const rl = await checkRateLimit(`workflows-register-content:${ip}`, 40, 60_000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { success: false, error: "Too many requests. Please slow down." },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
+      );
+    }
+
     const supabase = await createClient();
 
     const {
@@ -28,10 +42,9 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const body = (await req.json()) as RegisterBody;
-    const { workflowId, filePath, fileType, uploadDescription } = body;
-
-    if (!workflowId || !filePath || !fileType) {
+    const rawBody: unknown = await req.json().catch(() => null);
+    const parsed = registerContentSchema.safeParse(rawBody);
+    if (!parsed.success) {
       return NextResponse.json(
         {
           success: false,
@@ -41,9 +54,11 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (fileType !== "post" && fileType !== "reel") {
+    const { workflowId, filePath, fileType, uploadDescription } = parsed.data;
+
+    if (filePath.includes("..")) {
       return NextResponse.json(
-        { success: false, error: "fileType must be 'post' or 'reel'" },
+        { success: false, error: "Invalid file path" },
         { status: 400 }
       );
     }
@@ -92,6 +107,7 @@ export async function POST(req: NextRequest) {
       .from("content")
       .select("id")
       .eq("workflow_id", workflowId)
+      .eq("user_id", user.id)
       .eq("file_hash", fileHash)
       .limit(1)
       .maybeSingle();
@@ -151,7 +167,7 @@ export async function POST(req: NextRequest) {
     if (insertError) {
       console.error("Register content insert error:", insertError);
       return NextResponse.json(
-        { success: false, error: insertError.message },
+        { success: false, error: "Failed to register uploaded content." },
         { status: 500 }
       );
     }
@@ -163,13 +179,7 @@ export async function POST(req: NextRequest) {
   } catch (error) {
     console.error("Register content error:", error);
     return NextResponse.json(
-      {
-        success: false,
-        error:
-          error instanceof Error
-            ? error.message
-            : "Failed to register uploaded content.",
-      },
+      { success: false, error: "Failed to register uploaded content." },
       { status: 500 }
     );
   }

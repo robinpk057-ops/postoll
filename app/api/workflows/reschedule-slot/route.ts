@@ -1,7 +1,16 @@
-﻿import { NextResponse } from "next/server";
+// Auth type: (a) user session via supabase.auth.getUser
+import { NextResponse } from "next/server";
+import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
+import { checkRateLimit, getClientIp } from "@/lib/security";
 
-const DEFAULT_TIMEZONE = "UTC";
+const rescheduleSlotSchema = z
+  .object({
+    slotId: z.string().trim().min(1).max(128),
+    postTime: z.string().trim().min(1).max(16),
+    applyImmediately: z.boolean().optional(),
+  })
+  .strict();
 
 function getZonedDateString(now: Date, timeZone: string, addDays = 0): string {
   const formatter = new Intl.DateTimeFormat("en-CA", {
@@ -33,6 +42,15 @@ function normalizeTimeInput(raw: string): string | null {
 
 export async function POST(request: Request) {
   try {
+    const ip = getClientIp(request.headers);
+    const rl = await checkRateLimit(`workflows-reschedule-slot:${ip}`, 40, 60_000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: "Too many requests. Please slow down." },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
+      );
+    }
+
     const supabase = await createClient();
     const {
       data: { user },
@@ -42,12 +60,20 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const body = await request.json().catch(() => ({}));
-    const slotId = String(body?.slotId || "").trim();
-    const nextPostTime = normalizeTimeInput(String(body?.postTime || ""));
-    const applyImmediately = Boolean(body?.applyImmediately);
+    const rawBody: unknown = await request.json().catch(() => null);
+    const parsed = rescheduleSlotSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: "Valid slotId and postTime (HH:MM) are required." },
+        { status: 400 }
+      );
+    }
 
-    if (!slotId || !nextPostTime) {
+    const slotId = parsed.data.slotId;
+    const nextPostTime = normalizeTimeInput(parsed.data.postTime);
+    const applyImmediately = Boolean(parsed.data.applyImmediately);
+
+    if (!nextPostTime) {
       return NextResponse.json(
         { error: "Valid slotId and postTime (HH:MM) are required." },
         { status: 400 }
@@ -60,11 +86,18 @@ export async function POST(request: Request) {
       .eq("id", slotId)
       .maybeSingle();
 
-    if (slotErr || !slot) {
+    if (slotErr) {
+      console.error("reschedule-slot fetch error:", slotErr);
+      return NextResponse.json({ error: "Failed to load schedule slot." }, { status: 500 });
+    }
+    if (!slot) {
       return NextResponse.json(
         { error: "Schedule slot not found." },
         { status: 404 }
       );
+    }
+    if (slot.user_id && slot.user_id !== user.id) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
     const { data: workflow } = await supabase
@@ -107,12 +140,14 @@ export async function POST(request: Request) {
       .from("workflow_schedule_slots")
       .update(updatePayload)
       .eq("id", slotId)
+      .eq("workflow_id", workflow.id)
       .select("id, post_time, pending_post_time, effective_from_date")
       .single();
 
     if (updateErr || !updated) {
+      console.error("reschedule-slot update error:", updateErr);
       return NextResponse.json(
-        { error: updateErr?.message || "Failed to update schedule time." },
+        { error: "Failed to update schedule time." },
         { status: 500 }
       );
     }
@@ -131,8 +166,9 @@ export async function POST(request: Request) {
           ).slice(0, 5)}.`,
     });
   } catch (err) {
+    console.error("reschedule-slot unexpected error:", err);
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Unexpected error" },
+      { error: "Unexpected error" },
       { status: 500 }
     );
   }
