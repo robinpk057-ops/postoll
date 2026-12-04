@@ -1,6 +1,6 @@
 // Auth type: (b) cron secret via verifyCronSecret
 import { reportProjectIncident } from "@/lib/watchdog/reportIncident";
-import { isCalendarPostDueWithFullDateRollover, isDuplicatePublicationError, partitionTargetOutcomes, selectEvergreenReuseItem, shouldRetryPublishAttempt } from "@/lib/scheduler/reliability";
+import { evaluatePlanStatusGate, evaluateUpfrontCreditsForVideo, isCalendarPostDueWithFullDateRollover, isContentReadyAndApproved, isWorkflowRunnable, isDuplicatePublicationError, partitionTargetOutcomes, selectEvergreenReuseItem, shouldRetryPublishAttempt } from "@/lib/scheduler/reliability";
 import { validateAllPlatformPublishInput } from "@/lib/meta/graphHardening";
 import { NextResponse } from "next/server";
 import {
@@ -830,11 +830,7 @@ async function handleScheduler(request: Request) {
               workflowMeta?.source === "user_uploaded" ||
               workflowMeta?.mode === "user_uploaded";
 
-            if (!isUserUpload) {
-              try {
-                const origin = new URL(request.url).origin;
-                const genRes = await fetch(
-                  `${origin}/api/ai-director/run-daily`,
+            // Inline /api/ai-director/run-daily invocation removed from post-time scheduler path./api/ai-director/run-daily`,
                   {
                     method: "POST",
                     headers: {
