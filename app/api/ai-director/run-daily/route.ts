@@ -1,3 +1,4 @@
+// Auth type: (a) user session via supabase.auth.getUser
 import { reportProjectIncident } from "@/lib/watchdog/reportIncident";
 import { safeFetch, getAllowedMediaHosts } from "@/lib/security/safeFetch";
 import { jsonErrorResponse } from "@/lib/security/errorResponse";

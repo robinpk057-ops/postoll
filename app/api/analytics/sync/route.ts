@@ -1,4 +1,5 @@
-﻿import { NextRequest, NextResponse } from "next/server";
+// Auth type: (a) user session via supabase.auth.getUser
+import { NextRequest, NextResponse } from "next/server";
 import { createClient as createServiceClient } from "@supabase/supabase-js";
 import { createClient as createSessionClient } from "@/lib/supabase/server";
 import { getPlanConfig } from "@/lib/plans";

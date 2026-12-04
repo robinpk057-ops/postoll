@@ -1,4 +1,5 @@
-﻿import { reportProjectIncident } from "@/lib/watchdog/reportIncident";
+// Auth type: (b) cron secret via verifyCronSecret
+import { reportProjectIncident } from "@/lib/watchdog/reportIncident";
 import { NextResponse } from "next/server";
 import {
   createClient as createSupabaseClient,

@@ -1,4 +1,5 @@
-﻿import { dispatchApprovalEmail } from "@/lib/approval";
+// Auth type: (b) cron secret via verifyCronSecret
+import { dispatchApprovalEmail } from "@/lib/approval";
 import { reportProjectIncident } from "@/lib/watchdog/reportIncident";
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";

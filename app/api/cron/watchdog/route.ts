@@ -1,3 +1,4 @@
+// Auth type: (b) cron secret via verifyCronSecret
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import type { WatchdogIncidentDraft, WatchdogRunReport } from "@/lib/watchdog/types";
