@@ -1116,6 +1116,24 @@ async function handleScheduler(request: Request) {
               })
               .eq("id", claimedContent.id);
 
+            for (const outcome of batch.outcomes) {
+              if (outcome.ok && outcome.accountId) {
+                await recordPublication({
+                  supabaseAdmin,
+                  userId,
+                  accountId: outcome.accountId,
+                  platform: outcome.platform,
+                  contentId: claimedContent.id,
+                  metadata: {
+                    source: "workflow_slot",
+                    workflowId,
+                    scheduleSlotId: slot.id,
+                    attempts: outcome.attempts,
+                  },
+                });
+              }
+            }
+
             await insertRun(supabaseAdmin, {
               schedule_slot_id: slot.id,
               workflow_id: workflowId,
@@ -1313,6 +1331,24 @@ async function handleScheduler(request: Request) {
             })
             .eq("id", claimed.id);
 
+          for (const outcome of batch.outcomes) {
+            if (outcome.ok && outcome.accountId) {
+              await recordPublication({
+                supabaseAdmin,
+                userId: claimed.user_id,
+                accountId: outcome.accountId,
+                platform: outcome.platform,
+                contentId: contentRow.id,
+                calendarPostId: claimed.id,
+                metadata: {
+                  source: "calendar_post",
+                  calendarPostId: claimed.id,
+                  attempts: outcome.attempts,
+                },
+              });
+            }
+          }
+
           return {
             id: claimed.id,
             platform,
@@ -1428,6 +1464,43 @@ async function recoverStuckPublishingContent(supabaseAdmin: SupabaseClient) {
     .lt("updated_at", fiveMinutesAgo);
 }
 
+async function recordPublication(params: {
+  supabaseAdmin: SupabaseClient;
+  userId: string;
+  accountId: string | null;
+  platform: string;
+  contentId?: string | null;
+  calendarPostId?: string | null;
+  scheduleRunId?: string | null;
+  externalPostId?: string | null;
+  metadata?: Record<string, unknown>;
+}) {
+  const cleanAccountId =
+    typeof params.accountId === "string" && params.accountId.trim()
+      ? params.accountId.trim()
+      : null;
+  if (!cleanAccountId) {
+    console.warn("Skipping publications insert: missing explicit account_id");
+    return;
+  }
+
+  const { error } = await params.supabaseAdmin.from("publications").insert({
+    user_id: params.userId,
+    account_id: cleanAccountId,
+    platform: (params.platform || "").trim().toLowerCase(),
+    content_id: params.contentId ?? null,
+    calendar_post_id: params.calendarPostId ?? null,
+    schedule_run_id: params.scheduleRunId ?? null,
+    external_post_id: params.externalPostId ?? null,
+    status: "published",
+    published_at: new Date().toISOString(),
+    metadata: params.metadata ?? {},
+  });
+
+  if (error) {
+    console.error("Failed to record publication:", error);
+  }
+}
 async function insertRun(
   supabaseAdmin: SupabaseClient,
   run: ScheduleRunInsert
