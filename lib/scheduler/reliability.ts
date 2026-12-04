@@ -333,3 +333,68 @@ export function evaluateUpfrontCreditsForVideo(params: {
     shortfall: req - avail,
   };
 }
+export interface ContentApprovalGateInput {
+  status?: string | null;
+  approvalStatus?: string | null;
+  autoApprove?: boolean | null;
+}
+
+export function isContentReadyAndApproved(input: ContentApprovalGateInput): {
+  eligible: boolean;
+  reason?: "not_ready" | "awaiting_approval";
+} {
+  const st = (input.status || "").trim().toLowerCase();
+  if (st !== "ready") {
+    return { eligible: false, reason: "not_ready" };
+  }
+
+  if (input.autoApprove === true) {
+    return { eligible: true };
+  }
+
+  const appr = (input.approvalStatus || "").trim().toLowerCase();
+  if (appr === "approved" || appr === "auto_approved") {
+    return { eligible: true };
+  }
+
+  return { eligible: false, reason: "awaiting_approval" };
+}
+
+export interface EvergreenCandidate {
+  id: string;
+  is_evergreen?: boolean | null;
+  evergreen_enabled?: boolean | null;
+  status?: string | null;
+  created_at?: string | null;
+}
+
+export function selectEvergreenReuseItem<T extends EvergreenCandidate>(params: {
+  workflowEvergreenEnabled: boolean;
+  candidates: T[];
+}): T | null {
+  if (!params.workflowEvergreenEnabled) {
+    return null;
+  }
+
+  const eligible = params.candidates.filter(
+    (item) =>
+      (item.is_evergreen === true || item.evergreen_enabled === true) &&
+      (item.status || "").trim().toLowerCase() !== "archived"
+  );
+
+  if (eligible.length === 0) {
+    return null;
+  }
+
+  eligible.sort((a, b) => String(a.created_at || "").localeCompare(String(b.created_at || "")));
+  return eligible[0] ?? null;
+}
+
+export function shouldFastTrackRetryFailedJob(params: {
+  jobStatus?: string | null;
+  minutesUntilPost: number;
+  fastTrackWindowMinutes?: number;
+}): boolean {
+  const windowMin = params.fastTrackWindowMinutes ?? 90;
+  return (params.jobStatus || "").trim().toLowerCase() === "failed" && params.minutesUntilPost <= windowMin;
+}

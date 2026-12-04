@@ -1,7 +1,7 @@
 // Auth type: (b) cron secret via verifyCronSecret
 import { dispatchApprovalEmail } from "@/lib/approval";
 import { reportProjectIncident } from "@/lib/watchdog/reportIncident";
-import { evaluatePlanStatusGate, evaluateUpfrontCreditsForVideo, isWorkflowRunnable } from "@/lib/scheduler/reliability";
+import { evaluatePlanStatusGate, shouldFastTrackRetryFailedJob, evaluateUpfrontCreditsForVideo, isWorkflowRunnable } from "@/lib/scheduler/reliability";
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 
@@ -212,6 +212,14 @@ export async function GET(req: NextRequest) {
           return;
         }
 
+                const isRetryFastTrack =
+          isFastTrack ||
+          shouldFastTrackRetryFailedJob({
+            jobStatus: existing?.status,
+            minutesUntilPost,
+            fastTrackWindowMinutes: FAST_TRACK_MINUTES,
+          });
+        void isRetryFastTrack;
         if (existing && existing.status !== "failed") return;
 
         const res = await fetch(`${origin}/api/ai-director/run-daily`, {

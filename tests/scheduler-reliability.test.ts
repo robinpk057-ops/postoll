@@ -182,3 +182,29 @@ describe("Step 3.4 plan, credits, and workflow lifecycle gates", () => {
     expect(low.shortfall).toBe(30);
   });
 });
+import {
+  isContentReadyAndApproved,
+  selectEvergreenReuseItem,
+  shouldFastTrackRetryFailedJob,
+} from "../lib/scheduler/reliability";
+
+describe("Step 3.5 ready/approved gate, missed run + evergreen opt-in, and fast-track retry", () => {
+  it("requires ready status and approved or autoApprove before publishing", () => {
+    expect(isContentReadyAndApproved({ status: "draft", approvalStatus: "approved", autoApprove: true }).eligible).toBe(false);
+    expect(isContentReadyAndApproved({ status: "ready", approvalStatus: "pending", autoApprove: false }).eligible).toBe(false);
+    expect(isContentReadyAndApproved({ status: "ready", approvalStatus: "pending", autoApprove: true }).eligible).toBe(true);
+    expect(isContentReadyAndApproved({ status: "ready", approvalStatus: "approved", autoApprove: false }).eligible).toBe(true);
+  });
+
+  it("reuses evergreen only when workflow enables it, and fast-tracks failed jobs inside retry window", () => {
+    const items = [
+      { id: "e1", is_evergreen: true, status: "ready", created_at: "2026-10-01T00:00:00Z" },
+      { id: "e2", is_evergreen: true, status: "ready", created_at: "2026-11-01T00:00:00Z" },
+    ];
+    expect(selectEvergreenReuseItem({ workflowEvergreenEnabled: false, candidates: items })).toBeNull();
+    expect(selectEvergreenReuseItem({ workflowEvergreenEnabled: true, candidates: items })?.id).toBe("e1");
+
+    expect(shouldFastTrackRetryFailedJob({ jobStatus: "failed", minutesUntilPost: 45, fastTrackWindowMinutes: 90 })).toBe(true);
+    expect(shouldFastTrackRetryFailedJob({ jobStatus: "failed", minutesUntilPost: 150, fastTrackWindowMinutes: 90 })).toBe(false);
+  });
+});

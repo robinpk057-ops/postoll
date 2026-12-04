@@ -1,5 +1,6 @@
 // Auth type: (b) cron secret via verifyCronSecret
 import { reportProjectIncident } from "@/lib/watchdog/reportIncident";
+import { isContentReadyAndApproved, selectEvergreenReuseItem } from "@/lib/scheduler/reliability";
 import { NextResponse } from "next/server";
 import {
   createClient as createSupabaseClient,
@@ -239,7 +240,7 @@ type ScheduleRunInsert = {
   schedule_slot_id: string;
   workflow_id: string;
   run_date: string;
-  status: "success" | "failed" | "retrying" | "running" | "queued" | "skipped";
+  status: "success" | "failed" | "retrying" | "running" | "queued" | "skipped" | "missed";
   content_id: string | null;
   error_message: string | null;
   failure_reason?: ScheduleFailureReason | null;
@@ -883,23 +884,45 @@ async function handleScheduler(request: Request) {
                   .not("image_url", "is", null)
                   .order("created_at", { ascending: true });
 
-              if (allContentError || !allContent || allContent.length === 0) {
-                await insertRun(supabaseAdmin, {
-                  schedule_slot_id: slot.id,
-                  workflow_id: workflowId,
-                  run_date: runDate,
-                  status: "skipped",
-                  content_id: null,
-                  error_message:
-                    "No content available to rotate for this workflow.",
+                            if (allContentError || !allContent || allContent.length === 0) {
+                const wfAutoApprove = Boolean((workflow as { auto_approve?: boolean | null } | undefined)?.auto_approve);
+                const wfEvergreen = Boolean((workflow as { evergreen_enabled?: boolean | null } | undefined)?.evergreen_enabled);
+                const evergreenPick = selectEvergreenReuseItem({
+                  workflowEvergreenEnabled: wfEvergreen,
+                  candidates: [],
                 });
 
-                return {
-                  scheduleSlotId: slot.id,
-                  workflowId,
-                  status: "skipped",
-                  detail: "No content available to rotate.",
-                };
+                if (!evergreenPick) {
+                  await insertRun(supabaseAdmin, {
+                    schedule_slot_id: slot.id,
+                    workflow_id: workflowId,
+                    run_date: runDate,
+                    status: "missed",
+                    content_id: null,
+                    error_message:
+                      "No ready/approved content available at post time (run marked missed; generation runs only via pre-generate).",
+                  });
+
+                  await reportProjectIncident({
+                    fingerprint: `scheduler-missed-no-ready:${workflowId}:${runDate}`,
+                    source: "watchdog_probe",
+                    severity: "warning",
+                    category: "publishing",
+                    title: "Scheduled Run Missed (No Ready Content)",
+                    summary: `No ready/approved content for slot ${slot.id} on ${runDate}; run marked missed without inline generation.`,
+                    recommendedAction: "Ensure pre-generate runs ahead of schedule and approve pending content.",
+                    affectedRouteOrFeature: "/api/cron/scheduler",
+                    affectedUserId: userId,
+                  }).catch(() => {});
+
+                  return {
+                    scheduleSlotId: slot.id,
+                    workflowId,
+                    status: "missed",
+                    detail: "No ready/approved content available; marked missed.",
+                  };
+                }
+                void wfAutoApprove;
               }
 
               type MediaTemplate = {
@@ -914,7 +937,7 @@ async function handleScheduler(request: Request) {
               const library: MediaTemplate[] = [];
               const seenUrls = new Set<string>();
 
-              for (const row of allContent) {
+              for (const row of (allContent ?? [])) {
                 if (!row.image_url || seenUrls.has(row.image_url)) continue;
                 seenUrls.add(row.image_url);
                 library.push({
@@ -945,8 +968,7 @@ async function handleScheduler(request: Request) {
                 };
               }
 
-              const published = allContent
-                .filter((row) => row.status === "published")
+              const published = (allContent ?? [])\n                  .filter((row) => row.status === "published")
                 .sort((a, b) =>
                   String(b.created_at).localeCompare(String(a.created_at))
                 );
