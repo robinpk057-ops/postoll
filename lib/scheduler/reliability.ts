@@ -398,3 +398,33 @@ export function shouldFastTrackRetryFailedJob(params: {
   const windowMin = params.fastTrackWindowMinutes ?? 90;
   return (params.jobStatus || "").trim().toLowerCase() === "failed" && params.minutesUntilPost <= windowMin;
 }
+export function addDaysToIsoDate(isoDate: string, deltaDays: number): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate.trim());
+  if (!m) return isoDate;
+  const dt = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + deltaDays, 12, 0, 0));
+  return dt.toISOString().slice(0, 10);
+}
+
+export function isCalendarPostDueWithFullDateRollover(params: {
+  scheduledDate: string;
+  scheduledMinutesOfDay: number;
+  localDate: string;
+  localMinutesOfDay: number;
+  windowMinutes?: number;
+}): boolean {
+  const windowMin = params.windowMinutes ?? 15;
+  if (params.scheduledDate === params.localDate) {
+    const diff = params.localMinutesOfDay - params.scheduledMinutesOfDay;
+    return diff >= 0 && diff < windowMin;
+  }
+
+  const yesterdayLocalDate = addDaysToIsoDate(params.localDate, -1);
+  if (params.scheduledDate === yesterdayLocalDate) {
+    const crossesMidnight = params.localMinutesOfDay < windowMin && params.scheduledMinutesOfDay > params.localMinutesOfDay;
+    if (!crossesMidnight) return false;
+    const elapsedAcrossMidnight = (24 * 60 - params.scheduledMinutesOfDay) + params.localMinutesOfDay;
+    return elapsedAcrossMidnight >= 0 && elapsedAcrossMidnight < windowMin;
+  }
+
+  return false;
+}

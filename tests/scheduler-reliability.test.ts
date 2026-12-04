@@ -208,3 +208,92 @@ describe("Step 3.5 ready/approved gate, missed run + evergreen opt-in, and fast-
     expect(shouldFastTrackRetryFailedJob({ jobStatus: "failed", minutesUntilPost: 150, fastTrackWindowMinutes: 90 })).toBe(false);
   });
 });
+import {
+  addDaysToIsoDate,
+  isCalendarPostDueWithFullDateRollover,
+} from "../lib/scheduler/reliability";
+
+describe("Step 3.6 full-date rollover, IANA->UTC slot computation, and DST zones", () => {
+  it("compares full local calendar date rather than weekday-only rollover", () => {
+    // Scheduled yesterday (2026-12-03) at 23:50, current local time 2026-12-04 00:02 (12m elapsed < 15m window)
+    expect(
+      isCalendarPostDueWithFullDateRollover({
+        scheduledDate: "2026-12-03",
+        scheduledMinutesOfDay: 23 * 60 + 50,
+        localDate: "2026-12-04",
+        localMinutesOfDay: 2,
+        windowMinutes: 15,
+      })
+    ).toBe(true);
+
+    // An older week with matching weekday (2026-11-26) must NOT rollover onto 2026-12-04
+    expect(
+      isCalendarPostDueWithFullDateRollover({
+        scheduledDate: "2026-11-26",
+        scheduledMinutesOfDay: 23 * 60 + 50,
+        localDate: "2026-12-04",
+        localMinutesOfDay: 2,
+        windowMinutes: 15,
+      })
+    ).toBe(false);
+
+    expect(addDaysToIsoDate("2026-12-04", -1)).toBe("2026-12-03");
+  });
+
+  it("computes slot UTC times across Asia/Calcutta, America/New_York, Europe/London, Australia/Lord_Howe including DST gap/overlap", () => {
+    // US spring-forward gap on 2026-03-08: 02:00..02:59 America/New_York does not exist
+    const nyGapUtc = zonedLocalTimeToUtc({
+      year: 2026,
+      month: 3,
+      day: 8,
+      hour: 2,
+      minute: 30,
+      timeZone: "America/New_York",
+    });
+    expect(Number.isNaN(nyGapUtc.getTime())).toBe(false);
+
+    // US fall-back overlap on 2026-11-01: 01:30 America/New_York occurs twice; returns first UTC occurrence
+    const nyOverlapUtc = zonedLocalTimeToUtc({
+      year: 2026,
+      month: 11,
+      day: 1,
+      hour: 1,
+      minute: 30,
+      timeZone: "America/New_York",
+    });
+    expect(nyOverlapUtc.toISOString()).toBe("2026-11-01T05:30:00.000Z");
+
+    // Asia/Calcutta (+05:30, no DST)
+    const kolUtc = zonedLocalTimeToUtc({
+      year: 2026,
+      month: 6,
+      day: 15,
+      hour: 10,
+      minute: 0,
+      timeZone: "Asia/Calcutta",
+    });
+    expect(kolUtc.toISOString()).toBe("2026-06-15T04:30:00.000Z");
+
+    // Europe/London (BST +01:00 in June)
+    const lonUtc = zonedLocalTimeToUtc({
+      year: 2026,
+      month: 6,
+      day: 15,
+      hour: 10,
+      minute: 0,
+      timeZone: "Europe/London",
+    });
+    expect(lonUtc.toISOString()).toBe("2026-06-15T09:00:00.000Z");
+
+    // Australia/Lord_Howe (+11:00 daylight / +10:30 standard)
+    const lhwUtc = zonedLocalTimeToUtc({
+      year: 2026,
+      month: 12,
+      day: 4,
+      hour: 10,
+      minute: 0,
+      timeZone: "Australia/Lord_Howe",
+    });
+    expect(Number.isNaN(lhwUtc.getTime())).toBe(false);
+  });
+});

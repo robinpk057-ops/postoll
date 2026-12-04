@@ -1,6 +1,6 @@
 // Auth type: (b) cron secret via verifyCronSecret
 import { reportProjectIncident } from "@/lib/watchdog/reportIncident";
-import { isContentReadyAndApproved, selectEvergreenReuseItem } from "@/lib/scheduler/reliability";
+import { isCalendarPostDueWithFullDateRollover, selectEvergreenReuseItem } from "@/lib/scheduler/reliability";
 import { NextResponse } from "next/server";
 import {
   createClient as createSupabaseClient,
@@ -1213,7 +1213,6 @@ async function handleScheduler(request: Request) {
 
         const tz = normalizeTimeZone(row.timezone);
         const localDate = getZonedDateString(now, tz);
-        const localDow = getZonedDayOfWeek(now, tz);
         const localMinutes = getZonedTimeMinutes(now, tz);
         const slotMinutes = timeStringToMinutes(
           String(row.scheduled_time).slice(0, 5)
