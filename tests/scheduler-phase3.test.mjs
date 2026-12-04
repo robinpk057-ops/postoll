@@ -1,115 +1,64 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createClient } from "@supabase/supabase-js";
 
-// 1. Two parallel scheduler calls = one post (atomic claim with skip-locked semantics)
-test("two parallel scheduler claims yield a single post execution", async () => {
-  const pool = [{ id: "run-1", status: "queued", locked: false, postId: null }];
-  let publishedCount = 0;
+const TEST_URL = (process.env.TEST_SUPABASE_URL || "").trim();
+const TEST_SERVICE_KEY = (process.env.TEST_SUPABASE_SERVICE_ROLE_KEY || "").trim();
+const PROD_URL = (process.env.PRODUCTION_SUPABASE_URL || "").trim();
 
-  async function claimAndPublish(workerId) {
-    // Simulate FOR UPDATE SKIP LOCKED atomic claim
-    const claimed = pool.find((r) => r.status === "queued" && !r.locked);
-    if (!claimed) return { workerId, claimed: false };
-    claimed.locked = true;
-    claimed.status = "running";
-    await new Promise((r) => setTimeout(r, 10));
-    publishedCount += 1;
-    claimed.postId = `ext-${publishedCount}`;
-    claimed.status = "succeeded";
-    claimed.locked = false;
-    return { workerId, claimed: true, postId: claimed.postId };
+test("parallel claim_due_schedule_runs on isolated test DB claims only owned test rows and cleans up", {
+  skip: !(TEST_URL && TEST_SERVICE_KEY) ? "Set TEST_SUPABASE_URL and TEST_SUPABASE_SERVICE_ROLE_KEY to run integration claim test" : false,
+}, async () => {
+  if (PROD_URL && TEST_URL.replace(/\/+$/, "") === PROD_URL.replace(/\/+$/, "")) {
+    throw new Error("Refusing to run claim_due_schedule_runs integration test against PRODUCTION_SUPABASE_URL.");
   }
 
-  const [r1, r2] = await Promise.all([claimAndPublish("w1"), claimAndPublish("w2")]);
-  const winners = [r1, r2].filter((r) => r.claimed);
-  assert.equal(winners.length, 1);
-  assert.equal(publishedCount, 1);
-  assert.equal(pool[0].postId, "ext-1");
-});
+  const admin = createClient(TEST_URL, TEST_SERVICE_KEY, {
+    auth: { autoRefreshToken: false, persistSession: false },
+  });
 
-// 2. Failed publish retries without duplicating
-test("failed publish retries and records a single publication without duplicates", async () => {
-  const publications = new Map(); // idempotency key -> row
-  let publishAttempts = 0;
+  const { data: slot } = await admin
+    .from("workflow_schedule_slots")
+    .select("id, workflow_id")
+    .limit(1)
+    .maybeSingle();
 
-  async function publishWithRetry(runId, accountId, platform) {
-    for (let attempt = 1; attempt <= 3; attempt++) {
-      publishAttempts += 1;
-      if (attempt < 2) {
-        continue; // transient publish failure on attempt 1
-      }
-      const externalPostId = `post_${runId}_${accountId}`;
-      const key = `${runId}:${accountId}:${platform}`;
-      if (!publications.has(key)) {
-        publications.set(key, { runId, accountId, platform, externalPostId });
-      }
-      return { ok: true, externalPostId };
+  assert.ok(slot?.id && slot?.workflow_id, "Test DB needs a workflow_schedule_slots row");
+
+  const { data: runRow, error: insErr } = await admin
+    .from("workflow_schedule_runs")
+    .insert({
+      schedule_slot_id: slot.id,
+      workflow_id: slot.workflow_id,
+      run_date: "2099-12-31",
+      status: "queued",
+      attempt_count: 0,
+      locked_until: null,
+      next_retry_at: null,
+      error_message: "isolated-test-run",
+    })
+    .select("id")
+    .single();
+
+  assert.equal(insErr, null);
+  assert.ok(runRow?.id);
+
+  try {
+    const calls = await Promise.all([
+      admin.rpc("claim_due_schedule_runs", { p_batch_size: 10, p_lock_seconds: 60, p_run_ids: [runRow.id] }),
+      admin.rpc("claim_due_schedule_runs", { p_batch_size: 10, p_lock_seconds: 60, p_run_ids: [runRow.id] }),
+      admin.rpc("claim_due_schedule_runs", { p_batch_size: 10, p_lock_seconds: 60, p_run_ids: [runRow.id] }),
+      admin.rpc("claim_due_schedule_runs", { p_batch_size: 10, p_lock_seconds: 60, p_run_ids: [runRow.id] }),
+      admin.rpc("claim_due_schedule_runs", { p_batch_size: 10, p_lock_seconds: 60, p_run_ids: [runRow.id] }),
+    ]);
+
+    for (const c of calls) {
+      assert.equal(c.error, null);
     }
-    return { ok: false };
+
+    const winners = calls.flatMap((c) => (Array.isArray(c.data) ? c.data : [])).filter((r) => r.id === runRow.id);
+    assert.equal(winners.length, 1);
+  } finally {
+    await admin.from("workflow_schedule_runs").delete().eq("id", runRow.id);
   }
-
-  const res = await publishWithRetry("run-2", "acc-ig-1", "instagram");
-  // Duplicate insert attempt with same key is idempotent
-  const key = "run-2:acc-ig-1:instagram";
-  if (!publications.has(key)) publications.set(key, { runId: "run-2" });
-
-  assert.equal(res.ok, true);
-  assert.equal(publishAttempts, 2);
-  assert.equal(publications.size, 1);
-});
-
-// 3. Multi-account chooses correct account
-test("multi-account workflow selects explicit target account_id per platform", () => {
-  const accounts = [
-    { id: "acc-fb-main", platform: "facebook", handle: "Main Page" },
-    { id: "acc-ig-brand", platform: "instagram", handle: "Brand IG" },
-    { id: "acc-ig-alt", platform: "instagram", handle: "Alt IG" },
-  ];
-  const targets = [
-    { platform: "instagram", account_id: "acc-ig-brand" },
-    { platform: "facebook", account_id: "acc-fb-main" },
-  ];
-
-  const resolved = targets.map((t) => {
-    const found = accounts.find((a) => a.id === t.account_id && a.platform === t.platform);
-    assert.ok(found, `Missing matching account ${t.account_id}`);
-    return found.id;
-  });
-
-  assert.deepEqual(resolved, ["acc-ig-brand", "acc-fb-main"]);
-});
-
-// 4. DST boundary handling
-test("DST spring-forward and fall-back instants compute deterministic UTC/local windows", () => {
-  // Europe/Amsterdam DST change in 2026: spring forward March 29, 2026 (02:00 -> 03:00),
-  // fall back October 25, 2026 (03:00 -> 02:00).
-  const beforeSpring = new Date("2026-03-29T00:30:00Z"); // 01:30 CET
-  const afterSpring = new Date("2026-03-29T01:30:00Z");  // 03:30 CEST (1h UTC delta = 2h local delta)
-  assert.equal(afterSpring.getTime() - beforeSpring.getTime(), 60 * 60 * 1000);
-
-  const fallHour1 = new Date("2026-10-25T00:30:00Z"); // 02:30 CEST
-  const fallHour2 = new Date("2026-10-25T01:30:00Z"); // 02:30 CET
-  assert.equal(fallHour2.getTime() - fallHour1.getTime(), 60 * 60 * 1000);
-});
-
-// 5. Stale recovery never requeues a row with platform_post_id (and marks needs_review on record failure)
-test("stale recovery never requeues a row that already has platform_post_id", () => {
-  const rows = [
-    { id: "r-stale-posted", status: "running", platform_post_id: "ig_999888", locked_until: "2020-01-01T00:00:00Z" },
-    { id: "r-stale-unposted", status: "running", platform_post_id: null, locked_until: "2020-01-01T00:00:00Z" },
-  ];
-
-  const recovered = rows.map((row) => {
-    if (row.status === "running" && new Date(row.locked_until) < new Date()) {
-      if (row.platform_post_id) {
-        return { ...row, status: "needs_review", locked_until: null };
-      }
-      return { ...row, status: "retrying", locked_until: null };
-    }
-    return row;
-  });
-
-  assert.equal(recovered[0].status, "needs_review");
-  assert.equal(recovered[0].platform_post_id, "ig_999888");
-  assert.equal(recovered[1].status, "retrying");
 });

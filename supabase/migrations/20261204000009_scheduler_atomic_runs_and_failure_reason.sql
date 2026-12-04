@@ -11,7 +11,8 @@ create index if not exists idx_workflow_schedule_runs_claimable
 
 create or replace function public.claim_due_schedule_runs(
   p_batch_size integer default 20,
-  p_lock_seconds integer default 120
+  p_lock_seconds integer default 120,
+  p_run_ids uuid[] default null
 )
 returns setof public.workflow_schedule_runs
 language sql
@@ -24,6 +25,7 @@ as $$
     where r.status in ('queued', 'retrying')
       and (r.locked_until is null or r.locked_until < now())
       and (r.next_retry_at is null or r.next_retry_at <= now())
+      and (p_run_ids is null or r.id = any(p_run_ids))
     order by coalesce(r.next_retry_at, r.created_at) asc, r.created_at asc
     for update skip locked
     limit greatest(1, p_batch_size)
@@ -39,7 +41,7 @@ as $$
   returning r.*;
 $$;
 
-revoke all on function public.claim_due_schedule_runs(integer, integer) from public;
-revoke all on function public.claim_due_schedule_runs(integer, integer) from anon;
-revoke all on function public.claim_due_schedule_runs(integer, integer) from authenticated;
-grant execute on function public.claim_due_schedule_runs(integer, integer) to service_role;
+revoke all on function public.claim_due_schedule_runs(integer, integer, uuid[]) from public;
+revoke all on function public.claim_due_schedule_runs(integer, integer, uuid[]) from anon;
+revoke all on function public.claim_due_schedule_runs(integer, integer, uuid[]) from authenticated;
+grant execute on function public.claim_due_schedule_runs(integer, integer, uuid[]) to service_role;
