@@ -1,4 +1,4 @@
-﻿import { createClient as createSupabaseClient } from "@supabase/supabase-js";
+import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 
 const GRAPH = "https://graph.facebook.com/v21.0";
 
@@ -107,11 +107,12 @@ export async function publishFacebookPost(
     .filter(Boolean)
     .join("\n\n");
 
-  async function handleGraphFailure(data: any, fallbackMessage: string): Promise<never> {
-    const fbCode = data?.error?.code;
+  async function handleGraphFailure(data: Record<string, unknown> | null | undefined, fallbackMessage: string): Promise<never> {
+    const fbErr = data?.error as { code?: number | string; error_user_msg?: string; message?: string } | undefined;
+    const fbCode = fbErr?.code;
     const rawMsg =
-      data?.error?.error_user_msg ||
-      data?.error?.message ||
+      fbErr?.error_user_msg ||
+      fbErr?.message ||
       fallbackMessage;
 
     if (

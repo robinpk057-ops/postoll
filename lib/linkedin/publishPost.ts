@@ -1,4 +1,5 @@
-﻿import { safeFetch, getAllowedMediaHosts } from "@/lib/security/safeFetch";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { safeFetch, getAllowedMediaHosts } from "@/lib/security/safeFetch";
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 
 export class PublishLinkedInError extends Error {
@@ -24,9 +25,8 @@ function admin() {
   });
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function refreshLinkedInTokenIfNeeded(
-  supabase: any,
+  supabase: SupabaseClient,
   account: {
     id: string;
     account_id: string;
@@ -96,8 +96,7 @@ function isVideoUrl(url: string): boolean {
 export async function publishLinkedInPost(
   userId: string,
   contentId: string,
-  accountId: string,
-  _overrideWorkflowId?: string | null
+  accountId: string
 ) {
   const supabase = admin();
 

@@ -1,4 +1,4 @@
-﻿// Auth type: (b) cron secret via verifyCronSecret
+// Auth type: (b) cron secret via verifyCronSecret
 import { reportProjectIncident } from "@/lib/watchdog/reportIncident";
 import { NextResponse } from "next/server";
 import {
@@ -356,9 +356,9 @@ async function runIsolatedAccountLoop(params: {
       } else if (platform === "youtube") {
         await publishYouTubeVideo(userId, contentId, workflowId ?? null, explicitAccountId);
       } else if (platform === "tiktok") {
-        await publishTikTokVideo(userId, contentId, explicitAccountId, workflowId ?? null);
+        await publishTikTokVideo(userId, contentId, explicitAccountId);
       } else if (platform === "linkedin") {
-        await publishLinkedInPost(userId, contentId, explicitAccountId, workflowId ?? null);
+        await publishLinkedInPost(userId, contentId, explicitAccountId);
       } else {
         throw new Error(`Unsupported platform: ${platform}`);
       }
@@ -1131,7 +1131,7 @@ async function handleScheduler(request: Request) {
     }
 
     const dueCalendarRows: Array<{
-      row: Record<string, any>;
+      row: Record<string, unknown>;
       platform: string;
     }> = [];
 

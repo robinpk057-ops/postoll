@@ -1,4 +1,4 @@
-﻿// Auth type: (a) user session via supabase.auth.getUser
+// Auth type: (a) user session via supabase.auth.getUser
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
@@ -208,7 +208,7 @@ export async function POST(req: NextRequest) {
       platform,
     } = parsed.data;
 
-    let resolvedAccountId: string | null = account_id || null;
+    const resolvedAccountId: string | null = account_id || null;
     let resolvedPlatform: string = (platform || "").toLowerCase();
     let resolvedAccountName: string | null = null;
 

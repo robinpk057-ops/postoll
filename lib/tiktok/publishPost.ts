@@ -1,4 +1,4 @@
-﻿import { safeFetch, getAllowedMediaHosts } from "@/lib/security/safeFetch";
+import { safeFetch, getAllowedMediaHosts } from "@/lib/security/safeFetch";
 import { createClient, SupabaseClient } from "@supabase/supabase-js";
 
 export class PublishTikTokError extends Error {
@@ -221,8 +221,7 @@ async function waitForPublishCompletion(
 export async function publishTikTokVideo(
   userId: string,
   contentId: string,
-  accountId: string,
-  _workflowId?: string | null
+  accountId: string
 ): Promise<{ publishId: string; privacyLevel: string }> {
   const supabase = getSupabaseAdminClient();
 
@@ -314,7 +313,6 @@ export async function publishTikTokVideo(
   }
   const privacyLevel = choosePrivacyLevel(creatorCheck.options);
 
-  const MIN_CHUNK_BYTES = 5 * 1024 * 1024;
   const MAX_ALLOWED_CHUNK_BYTES = 64 * 1024 * 1024;
   const effectiveMaxChunk = Math.min(MAX_CHUNK_BYTES, MAX_ALLOWED_CHUNK_BYTES);
 

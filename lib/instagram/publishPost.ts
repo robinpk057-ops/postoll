@@ -1,4 +1,5 @@
-﻿import { createClient as createSupabaseClient } from "@supabase/supabase-js";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 
 const INSTAGRAM_GRAPH_URL = "https://graph.instagram.com";
 
@@ -41,9 +42,8 @@ export class PublishPostError extends Error {
 - ================================================================
  */
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function refreshInstagramTokenIfPossible(
-  supabaseAdmin: any,
+  supabaseAdmin: SupabaseClient,
   account: {
     id: string;
     access_token: string;
@@ -84,9 +84,8 @@ async function refreshInstagramTokenIfPossible(
   return account.access_token;
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function markInstagramDisconnectedIfAuthError(
-  supabaseAdmin: any,
+  supabaseAdmin: SupabaseClient,
   accountId: string,
   errorData: unknown,
   fallbackMessage: string
