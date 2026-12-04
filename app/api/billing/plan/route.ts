@@ -1,6 +1,16 @@
+// Auth type: (a) user session via requireAuthenticatedUser
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { requireAuthenticatedUser } from "@/lib/api-guard";
-import { PLAN_CONFIGS, type PlanTier } from "@/lib/plans";
+import { PLAN_CONFIGS } from "@/lib/plans";
+
+const validPlanKeys = Object.keys(PLAN_CONFIGS) as [string, ...string[]];
+
+const planRequestSchema = z
+  .object({
+    planTier: z.string().trim().min(1).max(64),
+  })
+  .strict();
 
 export async function POST(req: NextRequest) {
   const auth = await requireAuthenticatedUser(req, {
@@ -10,10 +20,9 @@ export async function POST(req: NextRequest) {
   });
   if (!auth.ok) return auth.response;
 
-  const body = await req.json().catch(() => ({}));
-  const tier = String(body?.planTier || "").trim() as PlanTier;
-
-  if (!(tier in PLAN_CONFIGS)) {
+  const rawBody: unknown = await req.json().catch(() => null);
+  const parsed = planRequestSchema.safeParse(rawBody);
+  if (!parsed.success || !validPlanKeys.includes(parsed.data.planTier)) {
     return NextResponse.json(
       { error: "Invalid plan tier selected." },
       { status: 400 }

@@ -1,9 +1,32 @@
+// Auth type: (a) user session via supabase.auth.getUser
 import { NextResponse } from "next/server";
+import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
-import { createClient as createAdmin } from "@supabase/supabase-js";
-import { generateApiKey, hashApiKey } from "@/lib/api-keys";
+import { checkRateLimit, getClientIp } from "@/lib/security";
+import { generateApiKey } from "@/lib/api-keys";
 
-export async function GET() {
+const createKeySchema = z
+  .object({
+    name: z.string().trim().min(1).max(80).optional(),
+  })
+  .strict();
+
+const revokeKeySchema = z
+  .object({
+    id: z.string().trim().min(1).max(128),
+  })
+  .strict();
+
+export async function GET(req: Request) {
+  const ip = getClientIp(req.headers);
+  const rl = await checkRateLimit(`api-keys-get:${ip}`, 60, 60_000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: "Too many requests. Please slow down." },
+      { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
+    );
+  }
+
   const supabase = await createClient();
   const {
     data: { user },
@@ -21,13 +44,23 @@ export async function GET() {
     .order("created_at", { ascending: false });
 
   if (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    console.error("api-keys GET error:", error);
+    return NextResponse.json({ error: "Failed to load API keys." }, { status: 500 });
   }
 
   return NextResponse.json({ keys: data ?? [] });
 }
 
 export async function POST(req: Request) {
+  const ip = getClientIp(req.headers);
+  const rl = await checkRateLimit(`api-keys-post:${ip}`, 20, 60_000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: "Too many requests. Please slow down." },
+      { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
+    );
+  }
+
   const supabase = await createClient();
   const {
     data: { user },
@@ -37,11 +70,16 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const body = await req.json().catch(() => ({}));
-  const name = (body.name as string)?.trim() || "Default";
+  const rawBody: unknown = await req.json().catch(() => ({}));
+  const parsed = createKeySchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return NextResponse.json({ error: "Invalid API key request." }, { status: 400 });
+  }
 
+  const name = parsed.data.name || "Default";
   const { raw, prefix, hash } = generateApiKey();
 
+  // Store only key_hash and key_prefix; raw secret is returned once and never persisted.
   const { data, error } = await supabase
     .from("api_keys")
     .insert({
@@ -54,10 +92,10 @@ export async function POST(req: Request) {
     .single();
 
   if (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    console.error("api-keys POST error:", error);
+    return NextResponse.json({ error: "Failed to create API key." }, { status: 500 });
   }
 
-  // raw key shown ONLY once
   return NextResponse.json({
     key: data,
     secret: raw,
@@ -66,6 +104,15 @@ export async function POST(req: Request) {
 }
 
 export async function DELETE(req: Request) {
+  const ip = getClientIp(req.headers);
+  const rl = await checkRateLimit(`api-keys-delete:${ip}`, 30, 60_000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: "Too many requests. Please slow down." },
+      { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
+    );
+  }
+
   const supabase = await createClient();
   const {
     data: { user },
@@ -75,21 +122,28 @@ export async function DELETE(req: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const body = await req.json().catch(() => ({}));
-  const id = body.id as string;
-
-  if (!id) {
+  const rawBody: unknown = await req.json().catch(() => null);
+  const parsed = revokeKeySchema.safeParse(rawBody);
+  if (!parsed.success) {
     return NextResponse.json({ error: "id required" }, { status: 400 });
   }
 
-  const { error } = await supabase
+  const { data: revoked, error } = await supabase
     .from("api_keys")
     .update({ revoked_at: new Date().toISOString() })
-    .eq("id", id)
-    .eq("user_id", user.id);
+    .eq("id", parsed.data.id)
+    .eq("user_id", user.id)
+    .is("revoked_at", null)
+    .select("id")
+    .maybeSingle();
 
   if (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    console.error("api-keys DELETE error:", error);
+    return NextResponse.json({ error: "Failed to revoke API key." }, { status: 500 });
+  }
+
+  if (!revoked) {
+    return NextResponse.json({ error: "API key not found." }, { status: 404 });
   }
 
   return NextResponse.json({ success: true });

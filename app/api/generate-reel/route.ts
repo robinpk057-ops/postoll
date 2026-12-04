@@ -160,7 +160,7 @@ function sanitizePromptText(input: string): string {
   return input
     .replace(/\b(pixar|disney|dreamworks|ghibli|illumination|nickelodeon|cartoon network|sora|marvel|dc comics)\b/gi, "stylized")
     .replace(/\b(teenage mutant ninja turtles?|ninja turtles?|tmnt|michelangelo|leonardo|donatello|raphael)\b/gi, "original stylized cartoon turtle")
-    .replace(/\b(super mario|mario|luigi|sonic|pikachu|pokemon|pokÃƒÂ©mon|spider-?man|batman|superman|mickey mouse|spongebob|minion|minions)\b/gi, "original stylized cartoon character")
+    .replace(/\b(super mario|mario|luigi|sonic|pikachu|pokemon|pokÃƒÆ’Ã‚Â©mon|spider-?man|batman|superman|mickey mouse|spongebob|minion|minions)\b/gi, "original stylized cartoon character")
     .trim();
 }
 
@@ -524,6 +524,11 @@ export async function POST(request: NextRequest) {
   }
 
   const body = parsedBody.data as GenerateReelRequest;
+  const requestedScene: SimplifiedScene = {
+    scene: parsedBody.data.scene.scene,
+    description: parsedBody.data.scene.description,
+    duration: parsedBody.data.scene.duration,
+  };
 
   const creditRes = await checkAndDeductCredits({
     userId: auth.user.id,
@@ -541,7 +546,6 @@ export async function POST(request: NextRequest) {
         ? body.aspectRatio
         : "9:16";
 
-    const requestedScene: SimplifiedScene = body.scene;
     const sceneNumber = Number(requestedScene.scene);
     const detailedScene = findDetailedScene(body.plan, requestedScene);
     const previousScene = findPreviousScene(body.plan, sceneNumber);

@@ -1,5 +1,14 @@
-﻿import { NextRequest, NextResponse } from "next/server";
+// Auth type: (a) user session via requireAuthenticatedUser
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { requireAuthenticatedUser } from "@/lib/api-guard";
+
+const addCreditsSchema = z
+  .object({
+    credits: z.number().int().min(1).max(10000),
+    note: z.string().trim().max(200).optional(),
+  })
+  .strict();
 
 export async function GET(req: NextRequest) {
   const auth = await requireAuthenticatedUser(req, {
@@ -18,7 +27,8 @@ export async function GET(req: NextRequest) {
     .maybeSingle();
 
   if (profErr) {
-    return NextResponse.json({ error: profErr.message }, { status: 500 });
+    console.error("billing/me GET profile error:", profErr);
+    return NextResponse.json({ error: "Failed to load billing profile." }, { status: 500 });
   }
 
   if (!profile) {
@@ -36,7 +46,8 @@ export async function GET(req: NextRequest) {
       .single();
 
     if (insErr) {
-      return NextResponse.json({ error: insErr.message }, { status: 500 });
+      console.error("billing/me create profile error:", insErr);
+      return NextResponse.json({ error: "Failed to initialize billing profile." }, { status: 500 });
     }
     profile = created;
   }
@@ -66,16 +77,17 @@ export async function POST(req: NextRequest) {
   if (!auth.ok) return auth.response;
 
   const { user, supabase } = auth;
-  const body = await req.json().catch(() => ({}));
-  const creditsToAdd = Number(body?.credits ?? 0);
-  const note = String(body?.note || "Credit bundle purchase").slice(0, 200);
-
-  if (!Number.isInteger(creditsToAdd) || creditsToAdd < 1 || creditsToAdd > 10000) {
+  const rawBody: unknown = await req.json().catch(() => null);
+  const parsed = addCreditsSchema.safeParse(rawBody);
+  if (!parsed.success) {
     return NextResponse.json(
       { error: "Enter a valid whole number of credits between 1 and 10,000." },
       { status: 400 }
     );
   }
+
+  const creditsToAdd = parsed.data.credits;
+  const note = parsed.data.note || "Credit bundle purchase";
 
   const { data: rows, error: rpcErr } = await supabase.rpc("add_credits", {
     p_user_id: user.id,
@@ -86,8 +98,9 @@ export async function POST(req: NextRequest) {
 
   const result = Array.isArray(rows) ? rows[0] : rows;
   if (rpcErr || !result?.ok) {
+    console.error("billing/me add_credits error:", rpcErr || result);
     return NextResponse.json(
-      { error: result?.message || rpcErr?.message || "Failed to add credits." },
+      { error: "Failed to add credits." },
       { status: 500 }
     );
   }
