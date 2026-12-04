@@ -228,7 +228,8 @@ BEGIN
   FROM public.credit_transactions
   WHERE user_id = p_user_id
     AND ref = v_clean_debit_ref
-    AND type = 'debit';
+    AND type = 'debit'
+  FOR UPDATE;
 
   IF NOT FOUND THEN
     RETURN QUERY SELECT false, false, 0, NULL::uuid, 'Matching debit transaction not found';
@@ -252,7 +253,7 @@ BEGIN
   ) INTO v_already_refunded;
 
   IF v_already_refunded THEN
-    RETURN QUERY SELECT false, true, 0, NULL::uuid, 'Debit already refunded';
+    RETURN QUERY SELECT false, false, COALESCE(v_debit_tx.balance_after, 0), NULL::uuid, 'Debit already refunded';
     RETURN;
   END IF;
 
