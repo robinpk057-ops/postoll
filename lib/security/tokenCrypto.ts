@@ -24,7 +24,7 @@ export function isEncryptedToken(value: string | null | undefined): boolean {
 
 export function encryptTokenAes256Gcm(plaintext: string): string {
   if (isEncryptedToken(plaintext)) return plaintext;
-  const key = resolveAes256Key();
+  const key = resolveOAuthStateKey();
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
   const encrypted = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
@@ -39,7 +39,7 @@ export function decryptTokenAes256Gcm(payload: string): string {
     throw new Error("Invalid encrypted token format");
   }
   const [ivB64, tagB64, ctB64] = parts;
-  const key = resolveAes256Key();
+  const key = resolveOAuthStateKey();
   const iv = Buffer.from(ivB64, "base64url");
   const tag = Buffer.from(tagB64, "base64url");
   const ct = Buffer.from(ctB64, "base64url");
@@ -70,7 +70,7 @@ export async function backfillEncryptedTokens(params: {
 }
 
 export function createOAuthStateToken(payload: { userId: string; provider: string; issuedAtMs?: number }): string {
-  const key = resolveAes256Key();
+  const key = resolveOAuthStateKey();
   const body = Buffer.from(
     JSON.stringify({
       userId: payload.userId,
@@ -100,7 +100,7 @@ export function verifyOAuthStateToken(params: {
   }
 
   try {
-    const key = resolveAes256Key();
+    const key = resolveOAuthStateKey();
     const expectedSig = crypto.createHmac("sha256", key).update(body).digest("base64url");
     const a = Buffer.from(sig);
     const b = Buffer.from(expectedSig);
@@ -147,5 +147,32 @@ export function consumeOAuthNonceOnce(nonce: string, nowMs: number = Date.now(),
     return false;
   }
   usedNonces.set(clean, nowMs + ttlMs);
+  return true;
+}
+function resolveOAuthStateKey(): Buffer {
+  const dedicated = (process.env.TOKEN_STATE_KEY || "").trim();
+  if (dedicated) {
+    return crypto.createHash("sha256").update(dedicated, "utf8").digest();
+  }
+  const baseKey = resolveAes256Key();
+  return crypto.createHmac("sha256", baseKey).update("postoll:oauth-state:v1", "utf8").digest();
+}
+
+export async function consumeOAuthNonceInDb(params: {
+  supabaseAdmin: { from: (table: string) => any };
+  nonce: string;
+  ttlMs?: number;
+  now?: Date;
+}): Promise<boolean> {
+  const clean = (params.nonce || "").trim();
+  if (!clean) return false;
+  const nowMs = (params.now ?? new Date()).getTime();
+  const expiresAtIso = new Date(nowMs + (params.ttlMs ?? 10 * 60 * 1000)).toISOString();
+  const { data, error } = await params.supabaseAdmin
+    .from("oauth_state_nonces")
+    .insert({ nonce: clean, expires_at: expiresAtIso, consumed_at: new Date(nowMs).toISOString() })
+    .select("nonce")
+    .maybeSingle();
+  if (error || !data?.nonce) return false;
   return true;
 }

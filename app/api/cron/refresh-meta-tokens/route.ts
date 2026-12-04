@@ -1,3 +1,4 @@
+import { decryptTokenAes256Gcm, encryptTokenAes256Gcm } from "@/lib/security/tokenCrypto";
 import { verifyCronSecret } from "@/lib/security/cron";
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
@@ -30,13 +31,13 @@ export async function GET(req: NextRequest) {
     if (!acc.access_token) continue;
     const res = await refreshMetaTokenDailyIfNeeded({
       accountId: String(acc.id),
-      accessToken: String(acc.access_token),
+      accessToken: decryptTokenAes256Gcm(String(acc.access_token)),
       expiresAtIso: acc.expires_at ? String(acc.expires_at) : null,
       persistRefreshedToken: async (accountId, nextToken, expiresInSec) => {
         const nextExpiry = new Date(Date.now() + expiresInSec * 1000).toISOString();
         await supabaseAdmin
           .from("accounts")
-          .update({ access_token: nextToken, expires_at: nextExpiry, needs_reauth: false })
+          .update({ access_token: encryptTokenAes256Gcm(nextToken), expires_at: nextExpiry, needs_reauth: false })
           .eq("id", accountId);
       },
       markNeedsReauth: async (accountId, reason) => {

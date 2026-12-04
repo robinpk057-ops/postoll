@@ -1,4 +1,5 @@
-﻿import { SupabaseClient } from '@supabase/supabase-js';
+import { decryptTokenAes256Gcm } from "@/lib/security/tokenCrypto";
+import { SupabaseClient } from '@supabase/supabase-js';
 import { getPlanConfig } from './plans';
 
 export type SocialPlatform = 'instagram' | 'tiktok' | 'youtube' | 'facebook' | 'linkedin';
