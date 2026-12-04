@@ -738,35 +738,7 @@ async function handleScheduler(request: Request) {
             };
           }
 
-          const { data: existingRun, error: existingRunError } =
-            await supabaseAdmin
-              .from("workflow_schedule_runs")
-              .select("id")
-              .eq("schedule_slot_id", slot.id)
-              .eq("run_date", runDate)
-              .in("status", ["success", "skipped"])
-              .maybeSingle();
 
-          if (existingRunError) {
-            console.error(
-              "Scheduler existing-run lookup error:",
-              existingRunError
-            );
-            return {
-              scheduleSlotId: slot.id,
-              workflowId,
-              status: "error",
-              detail: existingRunError.message,
-            };
-          }
-
-          if (existingRun) {
-            return {
-              scheduleSlotId: slot.id,
-              workflowId,
-              status: "already_run",
-            };
-          }
 
           let queuedContent: {
             id: string;
@@ -1472,6 +1444,7 @@ async function recordPublication(params: {
   contentId?: string | null;
   calendarPostId?: string | null;
   scheduleRunId?: string | null;
+  platformPostId?: string | null;
   externalPostId?: string | null;
   metadata?: Record<string, unknown>;
 }) {
@@ -1481,25 +1454,73 @@ async function recordPublication(params: {
       : null;
   if (!cleanAccountId) {
     console.warn("Skipping publications insert: missing explicit account_id");
-    return;
+    return { ok: false, skipped: true as const };
   }
 
-  const { error } = await params.supabaseAdmin.from("publications").insert({
+  const resolvedPlatformPostId =
+    typeof params.platformPostId === "string" && params.platformPostId.trim()
+      ? params.platformPostId.trim()
+      : typeof params.externalPostId === "string" && params.externalPostId.trim()
+      ? params.externalPostId.trim()
+      : null;
+
+  const rowPayload = {
     user_id: params.userId,
     account_id: cleanAccountId,
     platform: (params.platform || "").trim().toLowerCase(),
     content_id: params.contentId ?? null,
     calendar_post_id: params.calendarPostId ?? null,
     schedule_run_id: params.scheduleRunId ?? null,
-    external_post_id: params.externalPostId ?? null,
+    external_post_id: resolvedPlatformPostId,
     status: "published",
     published_at: new Date().toISOString(),
-    metadata: params.metadata ?? {},
-  });
+    metadata: {
+      ...(params.metadata ?? {}),
+      ...(resolvedPlatformPostId ? { platform_post_id: resolvedPlatformPostId } : {}),
+    },
+  };
 
-  if (error) {
-    console.error("Failed to record publication:", error);
+  let lastError: unknown = null;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const { error } = await params.supabaseAdmin.from("publications").insert(rowPayload);
+    if (!error) {
+      return { ok: true, attempts: attempt, platformPostId: resolvedPlatformPostId };
+    }
+    lastError = error;
+    if (attempt < 3) {
+      await new Promise((resolve) => setTimeout(resolve, 150 * attempt));
+    }
   }
+
+  console.error("Failed to record publication after retries:", lastError);
+
+  if (params.scheduleRunId) {
+    await params.supabaseAdmin
+      .from("workflow_schedule_runs")
+      .update({
+        status: "needs_review",
+        failure_reason: "publication_record_failed",
+        next_retry_at: null,
+        locked_until: null,
+        ...(resolvedPlatformPostId ? { platform_post_id: resolvedPlatformPostId } : {}),
+        error_message: `Platform post succeeded (${resolvedPlatformPostId ?? "unknown_id"}), but recording publication failed after retries.`,
+      })
+      .eq("id", params.scheduleRunId);
+  }
+
+  await reportProjectIncident({
+    fingerprint: `publication-record-needs-review:${params.platform}:${resolvedPlatformPostId ?? "unknown"}`,
+    source: "watchdog_probe",
+    severity: "critical",
+    category: "publishing",
+    title: `Publication Audit Insert Failed (Needs Review) - ${params.platform}`,
+    summary: `Platform post succeeded (platform_post_id=${resolvedPlatformPostId ?? "none"}), but publications insert failed after retries. Do not requeue automatically.`,
+    recommendedAction: `Verify platform_post_id=${resolvedPlatformPostId ?? "none"} on ${params.platform} and reconcile public.publications manually without requeueing.`,
+    affectedRouteOrFeature: "/api/cron/scheduler",
+    affectedUserId: params.userId,
+  }).catch(() => {});
+
+  return { ok: false, attempts: 3, platformPostId: resolvedPlatformPostId, error: lastError };
 }
 async function insertRun(
   supabaseAdmin: SupabaseClient,

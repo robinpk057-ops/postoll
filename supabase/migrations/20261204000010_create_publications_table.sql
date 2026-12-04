@@ -18,3 +18,20 @@ create index if not exists idx_publications_user_created
 
 create index if not exists idx_publications_account_published
   on public.publications (account_id, published_at desc);
+
+create unique index if not exists uq_publications_run_account_platform
+  on public.publications (schedule_run_id, account_id, platform)
+  where schedule_run_id is not null;
+
+create unique index if not exists uq_publications_calendar_account_platform
+  on public.publications (calendar_post_id, account_id, platform)
+  where calendar_post_id is not null;
+
+alter table public.publications enable row level security;
+
+drop policy if exists publications_select_own on public.publications;
+create policy publications_select_own
+  on public.publications
+  for select
+  to authenticated
+  using (user_id = auth.uid());

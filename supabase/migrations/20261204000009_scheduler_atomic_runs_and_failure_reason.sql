@@ -2,7 +2,8 @@ alter table public.workflow_schedule_runs
   add column if not exists attempt_count integer not null default 0,
   add column if not exists next_retry_at timestamp with time zone,
   add column if not exists locked_until timestamp with time zone,
-  add column if not exists failure_reason text;
+  add column if not exists failure_reason text,
+  add column if not exists platform_post_id text;
 
 create index if not exists idx_workflow_schedule_runs_claimable
   on public.workflow_schedule_runs (status, next_retry_at, locked_until)
@@ -15,6 +16,7 @@ create or replace function public.claim_due_schedule_runs(
 returns setof public.workflow_schedule_runs
 language sql
 security definer
+set search_path = public
 as $$
   with candidates as (
     select r.id
@@ -36,3 +38,8 @@ as $$
   where r.id = c.id
   returning r.*;
 $$;
+
+revoke all on function public.claim_due_schedule_runs(integer, integer) from public;
+revoke all on function public.claim_due_schedule_runs(integer, integer) from anon;
+revoke all on function public.claim_due_schedule_runs(integer, integer) from authenticated;
+grant execute on function public.claim_due_schedule_runs(integer, integer) to service_role;
