@@ -522,3 +522,35 @@ export function partitionTargetOutcomes(records: TargetExecutionRecord[]): {
     allSucceeded: records.length > 0 && failed.length === 0,
   };
 }
+export function shouldRetryPublishAttempt(params: {
+  attempt: number;
+  maxAttempts: number;
+  errorMessage: string;
+  isAuthError: boolean;
+}): boolean {
+  if (params.attempt >= params.maxAttempts) {
+    return false;
+  }
+  if (params.isAuthError) {
+    return false;
+  }
+  const msg = (params.errorMessage || "").toLowerCase();
+  if (
+    msg.includes("duplicate") ||
+    msg.includes("already published") ||
+    msg.includes("23505")
+  ) {
+    return false;
+  }
+  return true;
+}
+
+export function isDuplicatePublicationError(err: {
+  code?: string | null;
+  message?: string | null;
+} | null | undefined): boolean {
+  if (!err) return false;
+  if (err.code === "23505") return true;
+  const msg = (err.message || "").toLowerCase();
+  return msg.includes("duplicate key") || msg.includes("unique constraint");
+}

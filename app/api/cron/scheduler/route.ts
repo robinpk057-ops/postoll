@@ -1,6 +1,6 @@
 // Auth type: (b) cron secret via verifyCronSecret
 import { reportProjectIncident } from "@/lib/watchdog/reportIncident";
-import { isCalendarPostDueWithFullDateRollover, partitionTargetOutcomes, selectEvergreenReuseItem } from "@/lib/scheduler/reliability";
+import { isCalendarPostDueWithFullDateRollover, isDuplicatePublicationError, partitionTargetOutcomes, selectEvergreenReuseItem, shouldRetryPublishAttempt } from "@/lib/scheduler/reliability";
 import { NextResponse } from "next/server";
 import {
   createClient as createSupabaseClient,
@@ -416,7 +416,7 @@ async function runIsolatedAccountLoop(params: {
         lastError
       );
 
-      if (attempt < MAX_PUBLISH_ATTEMPTS && !isAuthReconnectError(lastError)) {
+      if (shouldRetryPublishAttempt({ attempt, maxAttempts: MAX_PUBLISH_ATTEMPTS, errorMessage: lastError, isAuthError: isAuthReconnectError(lastError) })) {
         await new Promise((resolve) => setTimeout(resolve, 1000 * attempt));
       }
     }
@@ -1556,7 +1556,7 @@ async function insertRun(
     .from("workflow_schedule_runs")
     .insert(run);
 
-  if (error) {
+  if (error && !isDuplicatePublicationError(error)) {
     console.error("Failed to insert workflow_schedule_run:", error);
   }
 

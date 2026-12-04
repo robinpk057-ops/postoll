@@ -394,3 +394,41 @@ describe("Step 3.9 per-account failure isolation and target outcome partitioning
     expect(summary.failed[0]?.accountId).toBe("acc-2");
   });
 });
+import {
+  isDuplicatePublicationError,
+  shouldRetryPublishAttempt,
+} from "../lib/scheduler/reliability";
+
+describe("Step 3.10 idempotent publishing and retry discipline", () => {
+  it("stops retrying on max attempts, auth errors, or duplicate/already-published errors", () => {
+    expect(
+      shouldRetryPublishAttempt({
+        attempt: 1,
+        maxAttempts: 2,
+        errorMessage: "503 Service Unavailable",
+        isAuthError: false,
+      })
+    ).toBe(true);
+
+    expect(
+      shouldRetryPublishAttempt({
+        attempt: 2,
+        maxAttempts: 2,
+        errorMessage: "503 Service Unavailable",
+        isAuthError: false,
+      })
+    ).toBe(false);
+
+    expect(
+      shouldRetryPublishAttempt({
+        attempt: 1,
+        maxAttempts: 2,
+        errorMessage: "OAuth token expired",
+        isAuthError: true,
+      })
+    ).toBe(false);
+
+    expect(isDuplicatePublicationError({ code: "23505", message: "duplicate key value" })).toBe(true);
+    expect(isDuplicatePublicationError({ code: "22P02", message: "invalid input syntax" })).toBe(false);
+  });
+});
