@@ -554,3 +554,20 @@ export function isDuplicatePublicationError(err: {
   const msg = (err.message || "").toLowerCase();
   return msg.includes("duplicate key") || msg.includes("unique constraint");
 }
+export function canRetryScheduleRun(params: {
+  attemptCount: number;
+  maxAttempts?: number;
+  nextRetryAtIso?: string | null;
+  now?: Date;
+  platformPostId?: string | null;
+  hasPublicationRecord?: boolean;
+}): boolean {
+  const maxAttempts = params.maxAttempts ?? 3;
+  if (params.platformPostId && params.platformPostId.trim().length > 0) return false;
+  if (params.hasPublicationRecord) return false;
+  if (params.attemptCount >= maxAttempts) return false;
+  if (!params.nextRetryAtIso) return false;
+  const retryMs = Date.parse(params.nextRetryAtIso);
+  if (Number.isNaN(retryMs)) return false;
+  return (params.now ?? new Date()).getTime() >= retryMs;
+}

@@ -729,7 +729,7 @@ async function handleScheduler(request: Request) {
           runDate: getZonedDateString(now, timezone),
         });
       }
-      void Promise.resolve(supabaseAdmin.rpc("claim_due_schedule_runs", { p_batch_size: 20, p_lock_seconds: 120 })).catch(() => null);
+      
 
 
       const settledSlots = await runWithConcurrencyLimit(
@@ -1565,6 +1565,38 @@ async function recordPublication(params: {
   }).catch(() => {});
 
   return { ok: false, attempts: 3, platformPostId: resolvedPlatformPostId, error: lastError };
+}
+async function claimSlotRunOnce(params: {
+  supabaseAdmin: SupabaseClient;
+  slotId: string;
+  workflowId: string;
+  runDate: string;
+  userId: string;
+}): Promise<{ claimed: boolean; runId: string | null }> {
+  const lockUntil = new Date(Date.now() + 120_000).toISOString();
+  const { data, error } = await params.supabaseAdmin
+    .from("workflow_schedule_runs")
+    .upsert(
+      {
+        schedule_slot_id: params.slotId,
+        workflow_id: params.workflowId,
+        run_date: params.runDate,
+        user_id: params.userId,
+        status: "running",
+        content_id: null,
+        error_message: null,
+        attempt_count: 1,
+        locked_until: lockUntil,
+      },
+      { onConflict: "schedule_slot_id,run_date", ignoreDuplicates: true }
+    )
+    .select("id")
+    .maybeSingle();
+
+  if (error || !data?.id) {
+    return { claimed: false, runId: null };
+  }
+  return { claimed: true, runId: String(data.id) };
 }
 async function insertRun(
   supabaseAdmin: SupabaseClient,
