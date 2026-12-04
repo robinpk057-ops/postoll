@@ -1,3 +1,4 @@
+import { jsonErrorResponse } from "@/lib/security/errorResponse";
 // Auth type: (a) user session via supabase.auth.getUser
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -33,7 +34,7 @@ export async function GET() {
 
     if (error) {
       console.error("Accounts fetch error:", error);
-      return NextResponse.json({ error: error.message }, { status: 500 });
+      return jsonErrorResponse("Unable to load accounts.", 500, error);
     }
 
     return NextResponse.json({ accounts: accounts || [] });
@@ -82,7 +83,7 @@ export async function DELETE(request: Request) {
 
     if (error) {
       console.error("Account disconnect error:", error);
-      return NextResponse.json({ error: error.message }, { status: 500 });
+      return jsonErrorResponse("Unable to load accounts.", 500, error);
     }
 
     return NextResponse.json({ success: true });

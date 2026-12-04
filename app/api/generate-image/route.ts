@@ -1,4 +1,6 @@
-﻿// Auth type: (a) user session via requireAuthenticatedUser
+import { jsonErrorResponse } from "@/lib/security/errorResponse";
+import { safeFetch, getAllowedMediaHosts } from "@/lib/security/safeFetch";
+// Auth type: (a) user session via requireAuthenticatedUser
 import { NextRequest, NextResponse } from "next/server";
 import sharp from "sharp";
 import { GoogleGenAI } from "@google/genai";
@@ -405,11 +407,11 @@ export async function POST(request: NextRequest) {
         };
       } else if (/^https:\/\//i.test(body.referenceImage.trim())) {
         try {
-          const imgRes = await fetch(body.referenceImage.trim());
-          if (imgRes.ok) {
-            const ct = imgRes.headers.get("content-type") || "image/jpeg";
+          const imgRes = await safeFetch(body.referenceImage.trim(), { allowedHosts: getAllowedMediaHosts(), maxBytes: 15 * 1024 * 1024, timeoutMs: 12_000 });
+          if (imgRes.response.ok) {
+            const ct = imgRes.response.headers.get("content-type") || "image/jpeg";
             if (ct.startsWith("image/")) {
-              const buf = Buffer.from(await imgRes.arrayBuffer());
+              const buf = imgRes.buffer;
               refInlineData = {
                 mimeType: ct.split(";")[0] || "image/jpeg",
                 data: buf.toString("base64"),
@@ -678,12 +680,6 @@ No text, no watermark, no logo.
       provider: "gemini_image",
       reason: error instanceof Error ? error.message : "Unable to generate image",
     });
-    return NextResponse.json(
-      {
-        error:
-          error instanceof Error ? error.message : "Unable to generate image.",
-      },
-      { status: 500 }
-    );
+    return jsonErrorResponse("Unable to generate image.", 500, error);
   }
 }

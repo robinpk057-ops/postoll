@@ -1,4 +1,5 @@
-﻿// Auth type: (a) user session via requireAuthenticatedUser
+import { jsonErrorResponse } from "@/lib/security/errorResponse";
+// Auth type: (a) user session via requireAuthenticatedUser
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAuthenticatedUser } from "@/lib/api-guard";
@@ -971,14 +972,6 @@ export async function POST(request: NextRequest) {
       reason: error instanceof Error ? error.message : "Plan generation failed",
     });
 
-    return NextResponse.json(
-      {
-        error:
-          error instanceof Error
-            ? error.message
-            : "Unable to generate content plan.",
-      },
-      { status: 500 }
-    );
+    return jsonErrorResponse("Unable to generate content plan.", 500, error);
   }
 }

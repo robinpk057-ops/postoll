@@ -1,4 +1,5 @@
-﻿// Auth type: (a) user session via requireAuthenticatedUser
+import { jsonErrorResponse } from "@/lib/security/errorResponse";
+// Auth type: (a) user session via requireAuthenticatedUser
 import { NextRequest, NextResponse } from "next/server";
 import { GoogleGenAI } from "@google/genai";
 import { z } from "zod";
@@ -369,14 +370,6 @@ Requirements:
       reason: error instanceof Error ? error.message : "Content generation failed",
     });
 
-    return NextResponse.json(
-      {
-        error:
-          error instanceof Error
-            ? error.message
-            : "Something went wrong while generating content.",
-      },
-      { status: 500 }
-    );
+    return jsonErrorResponse("Something went wrong while generating content.", 500, error);
   }
 }

@@ -1,4 +1,5 @@
-﻿// Auth type: (a) user session via requireAuthenticatedUser
+import { jsonErrorResponse } from "@/lib/security/errorResponse";
+// Auth type: (a) user session via requireAuthenticatedUser
 import { NextRequest, NextResponse } from "next/server";
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
@@ -126,13 +127,7 @@ export async function POST(request: NextRequest) {
           });
 
         if (uploadError) {
-          return NextResponse.json(
-            {
-              error: "Unable to upload generated image to storage.",
-              details: uploadError.message,
-            },
-            { status: 500 }
-          );
+          return jsonErrorResponse("Unable to upload generated image to storage.", 500, uploadError);
         }
 
         const { data: publicUrlData } = supabaseAdmin.storage
@@ -178,10 +173,7 @@ export async function POST(request: NextRequest) {
       .single();
 
     if (error) {
-      return NextResponse.json(
-        { error: error.message || "Unable to save content." },
-        { status: 500 }
-      );
+      return jsonErrorResponse("Unable to save content.", 500, error);
     }
 
     return NextResponse.json({
@@ -190,12 +182,6 @@ export async function POST(request: NextRequest) {
       imageUrl,
     });
   } catch (error) {
-    return NextResponse.json(
-      {
-        error:
-          error instanceof Error ? error.message : "Unable to save content.",
-      },
-      { status: 500 }
-    );
+    return jsonErrorResponse("Unable to save content.", 500, error);
   }
 }

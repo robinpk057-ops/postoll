@@ -1,4 +1,5 @@
-﻿// Auth type: (a) user session via requireAuthenticatedUser
+import { safeFetch, getAllowedMediaHosts } from "@/lib/security/safeFetch";
+// Auth type: (a) user session via requireAuthenticatedUser
 import { NextRequest, NextResponse } from "next/server";
 import { GoogleGenAI, Type, Schema, Part } from "@google/genai";
 import { z } from "zod";
@@ -226,11 +227,11 @@ async function loadReferenceImageParts(
         continue;
       }
       if (!ref.url.startsWith("https://")) continue;
-      const res = await fetch(ref.url);
-      if (!res.ok) continue;
-      const mimeType = res.headers.get("content-type") || "image/jpeg";
+      const res = await safeFetch(ref.url, { allowedHosts: getAllowedMediaHosts(), maxBytes: 15 * 1024 * 1024, timeoutMs: 12_000 });
+      if (!res.response.ok) continue;
+      const mimeType = res.response.headers.get("content-type") || "image/jpeg";
       if (!mimeType.startsWith("image/")) continue;
-      const buf = Buffer.from(await res.arrayBuffer());
+      const buf = res.buffer;
       parts.push({
         inlineData: {
           mimeType,
