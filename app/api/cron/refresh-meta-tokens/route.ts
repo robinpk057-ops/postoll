@@ -1,3 +1,4 @@
+import { verifyCronSecret } from "@/lib/security/cron";
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { getMetaGraphBaseUrl, refreshMetaTokenDailyIfNeeded, handleNeedsReauthAccount } from "@/lib/meta/graphHardening";
@@ -5,11 +6,7 @@ import { getMetaGraphBaseUrl, refreshMetaTokenDailyIfNeeded, handleNeedsReauthAc
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
-  const secret = process.env.CRON_SECRET?.trim();
-  const auth = req.headers.get("authorization") || "";
-  if (!secret || auth !== `Bearer ${secret}`) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  if (!verifyCronSecret(req)) { return NextResponse.json({ error: "Unauthorized" }, { status: 401 }); }
 
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
