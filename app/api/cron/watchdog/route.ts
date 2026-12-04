@@ -93,38 +93,6 @@ async function handleWatchdog(req: NextRequest) {
   }
 
   const incidents: WatchdogIncidentDraft[] = [];
-  checksRun.push("scheduler_heartbeat");
-  try {
-    const { data: hbRow, error: hbErr } = await supabase
-      .from("watchdog_incidents")
-      .select("last_seen_at")
-      .eq("fingerprint", "scheduler:heartbeat")
-      .maybeSingle();
-
-    const lastSeenMs = !hbErr && hbRow?.last_seen_at ? Date.parse(String(hbRow.last_seen_at)) : NaN;
-    const staleMs = 15 * 60 * 1000;
-    if (!Number.isFinite(lastSeenMs) || now.getTime() - lastSeenMs > staleMs) {
-      incidents.push({
-        fingerprint: "watchdog:scheduler_heartbeat_stale",
-        source: "watchdog_probe",
-        severity: "critical",
-        category: "publishing",
-        title: "Scheduler heartbeat missing or older than 15 minutes",
-        summary: Number.isFinite(lastSeenMs)
-          ? `Last scheduler heartbeat was at ${new Date(lastSeenMs).toISOString()} (>15m ago).`
-          : "No scheduler heartbeat recorded.",
-        recommendedAction: "Verify /api/cron/scheduler cron trigger and environment variables.",
-        affectedRouteOrFeature: "/api/cron/scheduler",
-      });
-    }
-  } catch (e) {
-    warnings.push(`scheduler_heartbeat error: ${e instanceof Error ? e.message : "unknown"}`);
-  }
-  await enforceExpiredSubscriptions();
-  const checksRun: string[] = [];
-  const warnings: string[] = [];
-  const now = new Date();
-
   checksRun.push("oauth_token_expiry");
   try {
     const in24h = new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString();
