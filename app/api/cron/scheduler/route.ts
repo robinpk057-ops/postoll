@@ -247,6 +247,10 @@ type ScheduleRunInsert = {
   attempt_count?: number;
   next_retry_at?: string | null;
   locked_until?: string | null;
+  platform?: string | null;
+  account_id?: string | null;
+  user_id?: string | null;
+  platform_post_id?: string | null;
 };
 
 function classifyAccountFailureReason(params: {
@@ -1223,16 +1227,13 @@ async function handleScheduler(request: Request) {
         const isPastOrWithinWindow =
           elapsedSinceSlot >= 0 && elapsedSinceSlot < WINDOW_MINUTES;
 
-        const scheduledDateObj = new Date(`${row.scheduled_date}T00:00:00Z`);
-        const scheduledDow = Number.isNaN(scheduledDateObj.getTime())
-          ? localDow
-          : scheduledDateObj.getUTCDay();
-
-        const matchesDateOrRollover =
-          row.scheduled_date === localDate ||
-          (localMinutes < WINDOW_MINUTES &&
-            localMinutes - slotMinutes < 0 &&
-            scheduledDow === (localDow + 6) % 7);
+        const matchesDateOrRollover = isCalendarPostDueWithFullDateRollover({
+          scheduledDate: String(row.scheduled_date || ""),
+          scheduledMinutesOfDay: slotMinutes,
+          localDate,
+          localMinutesOfDay: localMinutes,
+          windowMinutes: WINDOW_MINUTES,
+        });
 
         if (!matchesDateOrRollover || !isPastOrWithinWindow) continue;
         dueCalendarRows.push({ row, platform });
