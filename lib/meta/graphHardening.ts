@@ -194,6 +194,24 @@ export async function handleNeedsReauthAccount(params: {
     .update({ connected: false, needs_reauth: true })
     .eq("id", params.accountId);
 
+  await params.supabaseAdmin
+    .from("workflow_accounts")
+    .update({ enabled: false })
+    .eq("account_id", params.accountId);
+
+  if (params.sendEmail) {
+    await params.sendEmail(
+      params.userId,
+      "Action Required: Reconnect your social account",
+      `Your social account (${params.accountId}) requires reconnection (${params.reason}). Only targets/slots for this account were disabled until reconnected.`
+    ).catch(() => {});
+  }
+}): Promise<void> {
+  await params.supabaseAdmin
+    .from("accounts")
+    .update({ connected: false, needs_reauth: true })
+    .eq("id", params.accountId);
+
   const { data: waRows } = await params.supabaseAdmin
     .from("workflow_accounts")
     .select("workflow_id")
