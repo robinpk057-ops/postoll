@@ -1,9 +1,28 @@
-﻿import { NextRequest, NextResponse } from "next/server";
+// Auth type: (a) user session via supabase.auth.getUser
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
+import { checkRateLimit, getClientIp } from "@/lib/security";
 import { validateSafetyText } from "@/lib/safety-guardrail";
+
+const approveScriptSchema = z
+  .object({
+    jobId: z.string().trim().min(1).max(128),
+    storyboard: z.record(z.string(), z.unknown()).optional(),
+  })
+  .strict();
 
 export async function POST(req: NextRequest) {
   try {
+    const ip = getClientIp(req.headers);
+    const rl = await checkRateLimit(`ai-director-approve-script:${ip}`, 30, 60_000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: "Too many requests. Please slow down." },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
+      );
+    }
+
     const supabase = await createClient();
     const {
       data: { user },
@@ -14,13 +33,16 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const body = await req.json().catch(() => ({}));
-    const jobId = String(body?.jobId || "").trim();
-    const updatedStoryboard = body?.storyboard;
-
-    if (!jobId) {
-      return NextResponse.json({ error: "'jobId' is required." }, { status: 400 });
+    const rawBody: unknown = await req.json().catch(() => ({}));
+    const parsed = approveScriptSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: "Valid 'jobId' is required." },
+        { status: 400 }
+      );
     }
+
+    const { jobId, storyboard: updatedStoryboard } = parsed.data;
 
     const { data: job, error: jobErr } = await supabase
       .from("generation_jobs")
@@ -33,10 +55,14 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Generation job not found." }, { status: 404 });
     }
 
-    const nextStoryboard =
-      updatedStoryboard && typeof updatedStoryboard === "object"
-        ? { ...(job.storyboard_json || {}), ...updatedStoryboard }
-        : job.storyboard_json || {};
+    const baseStoryboard =
+      job.storyboard_json && typeof job.storyboard_json === "object" && !Array.isArray(job.storyboard_json)
+        ? (job.storyboard_json as Record<string, unknown>)
+        : {};
+
+    const nextStoryboard = updatedStoryboard
+      ? { ...baseStoryboard, ...updatedStoryboard }
+      : baseStoryboard;
 
     const safetyText = JSON.stringify(nextStoryboard);
     const safetyCheck = validateSafetyText(safetyText);
@@ -57,8 +83,9 @@ export async function POST(req: NextRequest) {
       .single();
 
     if (updateErr || !updatedJob) {
+      console.error("approve-script update error:", updateErr);
       return NextResponse.json(
-        { error: updateErr?.message || "Failed to approve script." },
+        { error: "Failed to approve script." },
         { status: 500 }
       );
     }
@@ -68,8 +95,10 @@ export async function POST(req: NextRequest) {
       job: updatedJob,
     });
   } catch (err: unknown) {
-    const message =
-      err instanceof Error ? err.message : "Failed to approve script.";
-    return NextResponse.json({ error: message }, { status: 500 });
+    console.error("approve-script error:", err);
+    return NextResponse.json(
+      { error: "Failed to approve script." },
+      { status: 500 }
+    );
   }
 }

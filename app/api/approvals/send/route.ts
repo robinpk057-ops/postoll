@@ -1,25 +1,40 @@
-﻿import { NextRequest, NextResponse } from "next/server";
+// Auth type: (a) user session via supabase.auth.getUser (or (b) cron secret)
+import { NextRequest, NextResponse } from "next/server";
 import { createClient as createServiceClient } from "@supabase/supabase-js";
+import { z } from "zod";
 import { createClient as createSessionClient } from "@/lib/supabase/server";
+import { checkRateLimit, getClientIp } from "@/lib/security";
+import { verifyCronSecret } from "@/lib/security/cron";
 import { dispatchApprovalEmail } from "@/lib/approval";
+
+const sendApprovalSchema = z
+  .object({
+    contentId: z.string().trim().min(1).max(128),
+  })
+  .strict();
 
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json().catch(() => ({}));
-    const contentId: string | undefined = body?.contentId;
+    const ip = getClientIp(req.headers);
+    const rl = await checkRateLimit(`approvals-send:${ip}`, 30, 60_000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: "Too many requests. Please slow down." },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
+      );
+    }
 
-    if (!contentId) {
+    const rawBody: unknown = await req.json().catch(() => null);
+    const parsed = sendApprovalSchema.safeParse(rawBody);
+    if (!parsed.success) {
       return NextResponse.json(
         { error: "'contentId' is required." },
         { status: 400 }
       );
     }
 
-    const cronSecret = process.env.CRON_SECRET;
-    const authHeader = req.headers.get("authorization");
-    const isCronAuthorized = Boolean(
-      cronSecret && authHeader === `Bearer ${cronSecret}`
-    );
+    const { contentId } = parsed.data;
+    const isCronAuthorized = verifyCronSecret(req);
 
     let sessionUserId: string | null = null;
     if (!isCronAuthorized) {
@@ -69,6 +84,7 @@ export async function POST(req: NextRequest) {
         .from("workflows")
         .select("name")
         .eq("id", item.workflow_id)
+        .eq("user_id", item.user_id)
         .maybeSingle();
       workflowName = wf?.name ?? null;
     }
@@ -93,10 +109,7 @@ export async function POST(req: NextRequest) {
   } catch (err) {
     console.error("[POST /api/approvals/send] error:", err);
     return NextResponse.json(
-      {
-        error:
-          err instanceof Error ? err.message : "Failed to dispatch approval.",
-      },
+      { error: "Failed to dispatch approval." },
       { status: 500 }
     );
   }

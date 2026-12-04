@@ -1,16 +1,29 @@
+// Auth type: (a) user session via supabase.auth.getUser
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
-
+import { checkRateLimit, getClientIp } from "@/lib/security";
 
 export const maxDuration = 30;
 
-type Body = {
-  description: string;
-  contentType?: "post" | "reel";
-};
+const captionBodySchema = z
+  .object({
+    description: z.string().trim().min(1).max(2000),
+    contentType: z.enum(["post", "reel"]).optional().default("post"),
+  })
+  .strict();
 
 export async function POST(req: NextRequest) {
   try {
+    const ip = getClientIp(req.headers);
+    const rl = await checkRateLimit(`ai-caption:${ip}`, 30, 60_000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: "Too many requests. Please slow down." },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
+      );
+    }
+
     const supabase = await createClient();
     const {
       data: { user },
@@ -21,21 +34,21 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const body = (await req.json()) as Body;
-    const description = (body.description || "").trim();
-    const contentType = body.contentType === "reel" ? "reel" : "post";
-
-    if (!description) {
+    const rawBody: unknown = await req.json().catch(() => null);
+    const parsedBody = captionBodySchema.safeParse(rawBody);
+    if (!parsedBody.success) {
       return NextResponse.json(
-        { error: "description is required" },
+        { error: "Valid description is required" },
         { status: 400 }
       );
     }
 
+    const { description, contentType } = parsedBody.data;
+
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) {
       return NextResponse.json(
-        { error: "GEMINI_API_KEY is not configured" },
+        { error: "AI service is not configured" },
         { status: 500 }
       );
     }
@@ -54,7 +67,7 @@ ${description}
 Respond with ONLY valid JSON:
 {"caption":"...","hashtags":["tag1","tag2"]}`;
 
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
     const geminiRes = await fetch(url, {
       method: "POST",
@@ -69,15 +82,12 @@ Respond with ONLY valid JSON:
       }),
     });
 
-    const geminiData = await geminiRes.json();
+    const geminiData = await geminiRes.json().catch(() => ({}));
 
     if (!geminiRes.ok) {
       console.error("Gemini error:", geminiData);
       return NextResponse.json(
-        {
-          error:
-            geminiData?.error?.message || "Gemini request failed",
-        },
+        { error: "AI caption generation failed" },
         { status: 502 }
       );
     }
@@ -87,25 +97,10 @@ Respond with ONLY valid JSON:
       ? parts.map((p: { text?: string }) => p.text || "").join("")
       : "";
 
-    const finishReason = geminiData?.candidates?.[0]?.finishReason;
-    const blockReason =
-      geminiData?.promptFeedback?.blockReason ||
-      geminiData?.candidates?.[0]?.safetyRatings;
-
     if (!text.trim()) {
-      console.error(
-        "Gemini empty response:",
-        JSON.stringify(geminiData).slice(0, 2000)
-      );
+      console.error("Gemini empty response");
       return NextResponse.json(
-        {
-          error:
-            finishReason === "SAFETY"
-              ? "Gemini blocked the response (safety)."
-              : geminiData?.error?.message ||
-              "Gemini returned an empty response. Check API quota/billing and model name.",
-          detail: { finishReason, blockReason },
-        },
+        { error: "AI returned an empty response" },
         { status: 502 }
       );
     }
@@ -125,13 +120,13 @@ Respond with ONLY valid JSON:
           parsed = JSON.parse(match[0]);
         } catch {
           return NextResponse.json(
-            { error: "Could not parse AI response", raw: text.slice(0, 500) },
+            { error: "Could not parse AI response" },
             { status: 502 }
           );
         }
       } else {
         return NextResponse.json(
-          { error: "Could not parse AI response", raw: text.slice(0, 500) },
+          { error: "Could not parse AI response" },
           { status: 502 }
         );
       }
@@ -140,9 +135,9 @@ Respond with ONLY valid JSON:
     const caption = String(parsed.caption || "").trim();
     const hashtags = Array.isArray(parsed.hashtags)
       ? parsed.hashtags
-        .map((t) => String(t).replace(/^#/, "").trim())
-        .filter(Boolean)
-        .slice(0, 15)
+          .map((t) => String(t).replace(/^#/, "").trim())
+          .filter(Boolean)
+          .slice(0, 15)
       : [];
 
     if (!caption) {
