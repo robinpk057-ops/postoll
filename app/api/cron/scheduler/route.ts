@@ -233,14 +233,46 @@ function isWorkflowExpired(
 - ================================================================
  */
 
+type ScheduleFailureReason = "account_missing" | "account_disconnected" | "publish_error";
+
 type ScheduleRunInsert = {
   schedule_slot_id: string;
   workflow_id: string;
   run_date: string;
-  status: "success" | "failed" | "skipped";
+  status: "success" | "failed" | "retrying" | "running" | "queued" | "skipped";
   content_id: string | null;
   error_message: string | null;
+  failure_reason?: ScheduleFailureReason | null;
+  attempt_count?: number;
+  next_retry_at?: string | null;
+  locked_until?: string | null;
 };
+
+function classifyAccountFailureReason(params: {
+  accountId: string | null;
+  errorMessage: string;
+}): ScheduleFailureReason {
+  if (!params.accountId || !params.accountId.trim()) {
+    return "account_missing";
+  }
+  const msg = (params.errorMessage || "").toLowerCase();
+  if (
+    msg.includes("not found") ||
+    msg.includes("missing") ||
+    msg.includes("no connected") ||
+    msg.includes("explicit accountid")
+  ) {
+    return "account_missing";
+  }
+  if (
+    isAuthReconnectError(msg) ||
+    msg.includes("disconnected") ||
+    msg.includes("reconnect")
+  ) {
+    return "account_disconnected";
+  }
+  return "publish_error";
+}
 
 type ScheduleSlot = {
   id: string;
@@ -1041,11 +1073,26 @@ async function handleScheduler(request: Request) {
               throw new Error(waError.message);
             }
 
-            const accounts = workflowAccounts ?? [];
-            const targets: PublishTarget[] =
-              accounts.length > 0
-                ? accounts
-                : [{ platform: "instagram", account_id: null }];
+            const accounts = (workflowAccounts ?? []).filter(
+              (acc) => typeof acc.account_id === "string" && acc.account_id.trim().length > 0
+            );
+            if (accounts.length === 0) {
+              const missingMsg = `Missing explicit account_id on workflow_accounts for workflow ${workflowId}.`;
+              await insertRun(supabaseAdmin, {
+                schedule_slot_id: slot.id,
+                workflow_id: workflowId,
+                run_date: runDate,
+                status: "failed",
+                content_id: claimedContent.id,
+                error_message: missingMsg,
+                failure_reason: "account_missing",
+                attempt_count: 1,
+                next_retry_at: null,
+                locked_until: null,
+              });
+              throw new Error(missingMsg);
+            }
+            const targets: PublishTarget[] = accounts;
 
             const batch = await publishAcrossTargetsIsolated({
               supabaseAdmin,
@@ -1407,16 +1454,25 @@ async function insertRun(
       typeof runRecord.error_message === "string" && runRecord.error_message.trim()
         ? runRecord.error_message.trim()
         : "Scheduled social post failed.";
-    const isOAuth = /token|oauth|expired|reconnect|unauthorized|permission/i.test(errMsg);
+    const accountIdFromRun = typeof runRecord.account_id === "string" && runRecord.account_id.trim() ? runRecord.account_id.trim() : null;
+    const reasonCode = (typeof run.failure_reason === "string" && run.failure_reason) || classifyAccountFailureReason({ accountId: accountIdFromRun, errorMessage: errMsg });
+    const isMissing = reasonCode === "account_missing";
+    const isDisconnected = reasonCode === "account_disconnected" || /token|oauth|expired|reconnect|unauthorized|permission/i.test(errMsg);
     await reportProjectIncident({
-      fingerprint: `scheduler-publish-failed:${platformName}:${errMsg.slice(0, 70)}`,
+      fingerprint: `scheduler-publish-failed:${reasonCode}:${platformName}:${errMsg.slice(0, 60)}`,
       source: "watchdog_probe",
-      severity: isOAuth ? "warning" : "critical",
-      category: isOAuth ? "oauth_token" : "publishing",
-      title: `Scheduled ${platformName} Publish Failed`,
-      summary: errMsg,
-      recommendedAction: isOAuth
-        ? "Prompt user to reconnect their social account token."
+      severity: isMissing || isDisconnected ? "warning" : "critical",
+      category: isDisconnected ? "oauth_token" : "publishing",
+      title: isMissing
+        ? `Scheduled ${platformName} Publish Failed (Account Missing)`
+        : isDisconnected
+        ? `Scheduled ${platformName} Publish Failed (Account Disconnected)`
+        : `Scheduled ${platformName} Publish Failed`,
+      summary: `[${reasonCode}] ${errMsg}`,
+      recommendedAction: isMissing
+        ? "Select and connect a valid social account for this workflow/post."
+        : isDisconnected
+        ? "Prompt user to reconnect their disconnected social account on /accounts."
         : "Check media URL accessibility and platform publish API response.",
       affectedRouteOrFeature: "/api/cron/scheduler",
       affectedUserId,
