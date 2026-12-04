@@ -1,4 +1,5 @@
-﻿import { createClient as createSupabaseClient } from "@supabase/supabase-js";
+import { safeFetch, getAllowedMediaHosts } from "@/lib/security/safeFetch";
+import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 
 export class PublishLinkedInError extends Error {
   status: number;
@@ -191,21 +192,21 @@ export async function publishLinkedInPost(
   let mediaUrn: string | null = null;
 
   if (content.image_url && content.image_url.startsWith("http")) {
-    const mediaRes = await fetch(content.image_url, { cache: "no-store" });
-    if (!mediaRes.ok) {
+    const mediaRes = await safeFetch(content.image_url, { allowedHosts: getAllowedMediaHosts(), maxBytes: 25 * 1024 * 1024, timeoutMs: 15_000, headers: { "cache-control": "no-store" } });
+    if (!mediaRes.response.ok) {
       throw new PublishLinkedInError(
-        `Could not download media from image_url (${mediaRes.status}).`,
+        `Could not download media from image_url (${mediaRes.response.status}).`,
         400
       );
     }
 
-    const contentType = mediaRes.headers.get("content-type") || "";
+    const contentType = mediaRes.response.headers.get("content-type") || "";
     const isVideo =
       content.type === "video" ||
       isVideoUrl(content.image_url) ||
       contentType.startsWith("video/");
 
-    const mediaBuffer = Buffer.from(await mediaRes.arrayBuffer());
+    const mediaBuffer = mediaRes.buffer;
 
     if (isVideo) {
       const initRes = await fetch(
@@ -254,7 +255,7 @@ export async function publishLinkedInPost(
           headers: {
             "Content-Type": "application/octet-stream",
           },
-          body: chunk,
+          body: new Uint8Array(chunk),
           cache: "no-store",
         });
 
@@ -334,7 +335,7 @@ export async function publishLinkedInPost(
           Authorization: `Bearer ${account.access_token}`,
           "Content-Type": contentType || "image/jpeg",
         },
-        body: mediaBuffer,
+        body: new Uint8Array(mediaBuffer),
         cache: "no-store",
       });
 

@@ -1,3 +1,4 @@
+import { safeFetch, getAllowedMediaHosts } from "@/lib/security/safeFetch";
 import { createClient, SupabaseClient } from "@supabase/supabase-js";
 
 export class PublishTikTokError extends Error {
@@ -273,15 +274,15 @@ export async function publishTikTokVideo(
     }
   }
 
-  const mediaRes = await fetch(videoUrl);
-  if (!mediaRes.ok) {
+  const mediaRes = await safeFetch(videoUrl, { allowedHosts: getAllowedMediaHosts(), maxBytes: 50 * 1024 * 1024, timeoutMs: 20_000 });
+  if (!mediaRes.response.ok) {
     throw new PublishTikTokError(
-      `Failed to download video (${mediaRes.status}): ${videoUrl}`
+      `Failed to download video (${mediaRes.response.status}): ${videoUrl}`
     );
   }
 
   const contentTypeHeader = (
-    mediaRes.headers.get("content-type") || ""
+    mediaRes.response.headers.get("content-type") || ""
   ).toLowerCase();
 
   if (
@@ -299,7 +300,7 @@ export async function publishTikTokVideo(
     ? contentTypeHeader.split(";")[0].trim()
     : "video/mp4";
 
-  const videoBuffer = Buffer.from(await mediaRes.arrayBuffer());
+  const videoBuffer = mediaRes.buffer;
   const videoSize = videoBuffer.byteLength;
   if (videoSize === 0) {
     throw new PublishTikTokError("Downloaded video file is empty.");
@@ -412,7 +413,7 @@ export async function publishTikTokVideo(
         "Content-Length": String(chunkBytes.byteLength),
         "Content-Range": `bytes ${start}-${end}/${videoSize}`,
       },
-      body: chunkBytes,
+      body: new Uint8Array(chunkBytes),
     });
 
     if (!uploadRes.ok && uploadRes.status !== 201 && uploadRes.status !== 206) {

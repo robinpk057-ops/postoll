@@ -1,4 +1,4 @@
-﻿// Auth type: (a) user session via requireAuthenticatedUser
+// Auth type: (a) user session via requireAuthenticatedUser
 import { NextRequest, NextResponse } from "next/server";
 import fs from "node:fs";
 import os from "node:os";
@@ -10,12 +10,16 @@ import { requireAuthenticatedUser } from "@/lib/api-guard";
 import { checkAndDeductCredits, CREDIT_COSTS, refundCredits } from "@/lib/billing/credits";
 import { createClient } from "@/lib/supabase/server";
 import { validateSafetyText } from "@/lib/safety-guardrail";
+import { safeFetch, getAllowedMediaHosts } from "@/lib/security/safeFetch";
+import { jsonErrorResponse } from "@/lib/security/errorResponse";
 import { alignNextSceneToRenderedClip, scoreCompletedVideo, type ManagedScene } from "@/lib/ai-director/production-manager";
 import {
   finalizeHybridVideoWithAudioAndCaptions,
   generateStillClipWithZoompan,
   type HybridSceneInput,
 } from "@/lib/ai-director/hybrid-media";
+
+export const maxDuration = 120;
 
 const STORAGE_BUCKET = process.env.SUPABASE_MEDIA_BUCKET || "reels";
 const SPEED_FACTOR = 1.08;
@@ -176,6 +180,7 @@ export async function POST(req: NextRequest) {
         .from("workflows")
         .select("reference_assets, reference_image_url, character_image_url, product_image_url")
         .eq("id", job.workflow_id)
+        .eq("user_id", user.id)
         .maybeSingle();
       if (wfRow) {
         const assets = Array.isArray(wfRow.reference_assets) ? wfRow.reference_assets : [];
@@ -195,7 +200,6 @@ export async function POST(req: NextRequest) {
     const scenes = Array.isArray(storyboard.scenes) ? storyboard.scenes : [];
     const targetSeconds: 15 | 30 =
       Number(job.duration_seconds || storyboard.duration_seconds) === 30 ? 30 : 15;
-    // Hybrid mode: 1 hero clip + 3 animated stills for 30s (or 1 hero clip + 1 still for 15s)
     const desiredScenes = targetSeconds === 30 ? 4 : 2;
     const activeScenes =
       scenes.length > 0
@@ -250,6 +254,7 @@ export async function POST(req: NextRequest) {
               "Clean high-resolution social media post visual",
             aspectRatio:
               typeof storyboard.aspectRatio === "string" ? storyboard.aspectRatio : "4:5",
+            ...(workflowRefImageUrl ? { referenceImageUrl: workflowRefImageUrl } : {}),
           }),
         });
         if (imgRes.ok) {
@@ -269,12 +274,24 @@ export async function POST(req: NextRequest) {
         );
       }
 
+      const downloadedStatic = await safeFetch(staticImageUrl, {
+        allowedHosts: getAllowedMediaHosts(),
+        maxBytes: 25 * 1024 * 1024,
+        timeoutMs: 15_000,
+      });
+      if (!downloadedStatic.response.ok) {
+        return NextResponse.json(
+          { error: "Unable to download static image from approved host." },
+          { status: 422 }
+        );
+      }
+
       const uploadedStaticUrl = await uploadBufferToStorage(
         supabase,
         `published-images/${user.id}/${job.id}-${Date.now()}.png`,
-        await (await fetch(staticImageUrl)).arrayBuffer().then((b) => Buffer.from(b)),
+        downloadedStatic.buffer,
         "image/png"
-      ).catch(() => staticImageUrl!);
+      );
 
       const { data: updatedImageJob } = await supabase
         .from("generation_jobs")
@@ -311,7 +328,6 @@ export async function POST(req: NextRequest) {
     const cookieHeader = req.headers.get("cookie") || "";
     const voiceEnabled = storyboard.voiceAndDialogueToggleState !== "DISABLED";
 
-    // Scene 0 = 1 Hero Clip; Scene idx > 0 = Animated Stills (zoompan)
     const heroDurationSec = targetSeconds === 30 ? 8 : 6;
     const stillCount = Math.max(1, activeScenes.length - 1);
     const stillDurationSec = Math.max(
@@ -403,11 +419,15 @@ export async function POST(req: NextRequest) {
         }
 
         const clipFile = path.join(workDir, `hero-clip-${sceneNum}.mp4`);
-        const clipDownload = await fetch(clipUrl);
-        if (!clipDownload.ok) {
-          throw new Error(`Failed to download hero clip ${sceneNum} from ${clipUrl}`);
+        const clipDownload = await safeFetch(clipUrl, {
+          allowedHosts: getAllowedMediaHosts(),
+          maxBytes: 50 * 1024 * 1024,
+          timeoutMs: 25_000,
+        });
+        if (!clipDownload.response.ok) {
+          throw new Error(`Failed to download hero clip ${sceneNum}.`);
         }
-        const clipBuffer = Buffer.from(await clipDownload.arrayBuffer());
+        const clipBuffer = clipDownload.buffer;
         fs.writeFileSync(clipFile, clipBuffer);
         clipPaths.push(clipFile);
 
@@ -536,8 +556,8 @@ export async function POST(req: NextRequest) {
         : [];
 
     const hasRealMedia = Boolean(finalVideoUrl && finalVideoUrl.startsWith("http"));
-    const nextJobStatus = hasRealMedia ? "published" : "ready_for_review";
-    const nextContentStatus = hasRealMedia ? "published" : "draft";
+    const nextJobStatus = hasRealMedia ? "completed" : "ready_for_review";
+    const nextContentStatus = hasRealMedia ? "ready_for_review" : "draft";
 
     const { data: updatedJob, error: updErr } = await supabase
       .from("generation_jobs")
@@ -551,6 +571,7 @@ export async function POST(req: NextRequest) {
         updated_at: new Date().toISOString(),
       })
       .eq("id", jobId)
+      .eq("user_id", user.id)
       .select("*")
       .single();
 
@@ -587,28 +608,8 @@ export async function POST(req: NextRequest) {
           managerScorecard: scorecard,
         },
       })
-      .eq("id", jobId);
-
-    if (job.workflow_id && scorecard.improvementsForNextRun) {
-      const { data: wfData } = await supabase
-        .from("workflows")
-        .select("recent_angles")
-        .eq("id", job.workflow_id)
-        .maybeSingle();
-      const existingAngles = Array.isArray(wfData?.recent_angles) ? wfData.recent_angles : [];
-      const nextAngles = [
-        ...existingAngles,
-        {
-          date: new Date().toISOString().slice(0, 10),
-          hook: `[Manager Score ${scorecard.overallScore}/10] ${storyboard.hook || "Video Run"}`,
-          angleSummary: scorecard.improvementsForNextRun,
-        },
-      ].slice(-30);
-      await supabase
-        .from("workflows")
-        .update({ recent_angles: nextAngles })
-        .eq("id", job.workflow_id);
-    }
+      .eq("id", jobId)
+      .eq("user_id", user.id);
 
     return NextResponse.json({
       ok: true,
@@ -623,8 +624,7 @@ export async function POST(req: NextRequest) {
       managerScorecard: scorecard,
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Failed to stitch and publish.";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return jsonErrorResponse("Failed to stitch and publish.", 500, err, { userId: user.id });
   } finally {
     fs.rmSync(workDir, { recursive: true, force: true });
   }

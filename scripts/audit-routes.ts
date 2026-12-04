@@ -33,7 +33,13 @@ function validateAuthImplementation(rel: string, authType: string, content: stri
 
   if (/\(a\)|user session/.test(normalized)) {
     const hasSessionCall = /requireAuthenticatedUser\b|\.auth\.getUser\b/.test(content);
-    if (!hasSessionCall) {
+    const isDeclaredAdminAuth = /\badmin-only via verifyAdminRequest\b/i.test(authType);
+    const hasAdminAuth = /\bverifyAdminRequest\b/.test(content);
+    if (isDeclaredAdminAuth) {
+      if (!hasAdminAuth) {
+        return `Declares admin auth (${authType}) but lacks verifyAdminRequest`;
+      }
+    } else if (!hasSessionCall) {
       return `Declares user-session auth (${authType}) but lacks requireAuthenticatedUser or getUser()`;
     }
   }

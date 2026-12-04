@@ -52,12 +52,14 @@ export function getClientIp(input: Request | Headers): string {
 /**
  * DB-backed rate limiter delegating to Postgres RPC `check_rate_limit`.
  * `windowMs` is accepted in milliseconds and converted to whole seconds.
- * Fails closed when Supabase service credentials or RPC execution are unavailable.
+ * Defaults to fail-closed (`"closed"`) when Supabase service credentials or RPC
+ * execution are unavailable; `"open"` is allowed only for explicit low-risk public reads.
  */
 export async function checkRateLimit(
   key: string,
   maxRequests: number,
-  windowMs: number
+  windowMs: number,
+  failMode: "closed" | "open" = "closed"
 ): Promise<RateLimitResult> {
   const safeKey = key.trim().slice(0, 240);
   const safeMax = Math.max(1, Math.floor(maxRequests));
@@ -66,7 +68,7 @@ export async function checkRateLimit(
 
   if (!safeKey) {
     return {
-      allowed: false,
+      allowed: failMode === "open",
       remaining: 0,
       resetAt: fallbackReset,
       retryAfterSeconds: safeWindowSeconds,
@@ -77,7 +79,7 @@ export async function checkRateLimit(
   if (!admin) {
     console.error("Rate limit check failed: missing Supabase service configuration");
     return {
-      allowed: false,
+      allowed: failMode === "open",
       remaining: 0,
       resetAt: fallbackReset,
       retryAfterSeconds: safeWindowSeconds,
@@ -93,7 +95,7 @@ export async function checkRateLimit(
   if (error) {
     console.error("check_rate_limit RPC error:", error);
     return {
-      allowed: false,
+      allowed: failMode === "open",
       remaining: 0,
       resetAt: fallbackReset,
       retryAfterSeconds: safeWindowSeconds,
@@ -103,7 +105,7 @@ export async function checkRateLimit(
   const row = Array.isArray(data) ? data[0] : data;
   if (!row || typeof row.allowed !== "boolean") {
     return {
-      allowed: false,
+      allowed: failMode === "open",
       remaining: 0,
       resetAt: fallbackReset,
       retryAfterSeconds: safeWindowSeconds,

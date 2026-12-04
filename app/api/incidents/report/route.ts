@@ -1,8 +1,10 @@
-﻿// Auth type: (e) same-origin client telemetry with IP rate limit & fingerprint dedupe
+// Auth type: (e) same-origin client telemetry with IP rate limit & fingerprint dedupe
+// PUBLIC_ROUTE
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { isSameOrigin, createServiceRoleClient } from "@/lib/security/guards";
 import { reportProjectIncident } from "@/lib/watchdog/reportIncident";
+import { jsonErrorResponse } from "@/lib/security/errorResponse";
 
 const incidentReportSchema = z
   .object({
@@ -82,7 +84,7 @@ export async function POST(req: NextRequest) {
   const parsed = incidentReportSchema.safeParse(rawBody);
   if (!parsed.success) {
     return NextResponse.json(
-      { error: "Invalid incident payload", details: parsed.error.flatten() },
+      { error: "Invalid incident payload" },
       { status: 400 }
     );
   }

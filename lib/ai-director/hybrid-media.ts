@@ -1,4 +1,5 @@
-﻿import "server-only";
+import { safeFetch, getAllowedMediaHosts } from "@/lib/security/safeFetch";
+import "server-only";
 
 import fs from "node:fs";
 import path from "node:path";
@@ -247,11 +248,11 @@ export async function generateStillClipWithZoompan(params: {
   }
 
   const rawImgPath = path.join(params.workDir, `still-${params.scene.sceneNumber}.png`);
-  const dl = await fetch(stillUrl);
-  if (!dl.ok) {
+  const dl = await safeFetch(stillUrl, { allowedHosts: getAllowedMediaHosts(), maxBytes: 20 * 1024 * 1024, timeoutMs: 15_000 });
+  if (!dl.response.ok) {
     throw new Error(`Failed to download still image from ${stillUrl}`);
   }
-  fs.writeFileSync(rawImgPath, Buffer.from(await dl.arrayBuffer()));
+  fs.writeFileSync(rawImgPath, dl.buffer);
 
   const frames = Math.max(30, Math.round(params.durationSec * 30));
   const zoomExpr =
@@ -385,10 +386,10 @@ export async function finalizeHybridVideoWithAudioAndCaptions(params: {
   let bgmMp3Path: string | null = null;
   if (resolvedBgmUrl && resolvedBgmUrl.startsWith("http")) {
     try {
-      const bgmRes = await fetch(resolvedBgmUrl);
-      if (bgmRes.ok) {
+      const bgmRes = await safeFetch(resolvedBgmUrl, { allowedHosts: getAllowedMediaHosts(), maxBytes: 25 * 1024 * 1024, timeoutMs: 15_000 });
+      if (bgmRes.response.ok) {
         bgmMp3Path = path.join(params.workDir, "bgm.mp3");
-        fs.writeFileSync(bgmMp3Path, Buffer.from(await bgmRes.arrayBuffer()));
+        fs.writeFileSync(bgmMp3Path, bgmRes.buffer);
       }
     } catch {
       bgmMp3Path = null;
