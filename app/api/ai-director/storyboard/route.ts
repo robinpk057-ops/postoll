@@ -1,15 +1,14 @@
-import { safeFetch, getAllowedMediaHosts } from "@/lib/security/safeFetch";
+﻿import { safeFetch, getAllowedMediaHosts } from "@/lib/security/safeFetch";
 // Auth type: (a) user session via requireAuthenticatedUser
 import { NextRequest, NextResponse } from "next/server";
 import { GoogleGenAI, Type, Schema, Part } from "@google/genai";
 import { z } from "zod";
 import { requireAuthenticatedUser } from "@/lib/api-guard";
 import {
-  checkAndDeductCredits,
   CREDIT_COSTS,
   estimateGeminiTextCostUsd,
   logApiCost,
-  refundCredits,
+  withCredits,
 } from "@/lib/billing/credits";
 import type { WorkflowDirectorSettings } from "@/app/types/ai-director";
 
@@ -329,125 +328,108 @@ export async function POST(req: NextRequest) {
   });
   if (!auth.ok) return auth.response;
 
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) {
+    return NextResponse.json(
+      { error: "GEMINI_API_KEY is not configured on the server." },
+      { status: 500 }
+    );
+  }
+
+  const rawBody: unknown = await req.json().catch(() => null);
+  const parsed = storyboardBodySchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: "Invalid request payload.", details: parsed.error.flatten() },
+      { status: 400 }
+    );
+  }
+
   const creditCost = CREDIT_COSTS.storyboard;
-  const deducted = await checkAndDeductCredits({
-    userId: auth.user.id,
-    cost: creditCost,
-    endpoint: "/api/ai-director/storyboard",
-    provider: "gemini",
-    estimatedCostUsd: 0.005,
-  });
-  if (!deducted.ok) return deducted.response;
+  const debitRef = `ai-director-storyboard:${auth.user.id}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
 
   try {
-    const apiKey = process.env.GEMINI_API_KEY?.trim();
-    if (!apiKey) {
-      await refundCredits({
-        userId: auth.user.id,
-        amount: creditCost,
-        endpoint: "/api/ai-director/storyboard",
-        provider: "gemini",
-        reason: "GEMINI_API_KEY not configured",
-      });
-      return NextResponse.json(
-        { error: "GEMINI_API_KEY is not configured on the server." },
-        { status: 500 }
-      );
-    }
+    const execResult = await withCredits(
+      auth.user.id,
+      creditCost,
+      debitRef,
+      async () => {
+        const settings = parsed.data.settings as unknown as WorkflowDirectorSettings;
+        const voiceEnabled = resolveVoiceToggle(settings);
+        const lockedRefs = (settings.reference_assets || []).filter(
+          (a) => a.lockAcrossRuns && a.kind !== "style_example"
+        );
 
-    const rawBody: unknown = await req.json().catch(() => null);
-    const parsed = storyboardBodySchema.safeParse(rawBody);
-    if (!parsed.success) {
-      await refundCredits({
-        userId: auth.user.id,
-        amount: creditCost,
-        endpoint: "/api/ai-director/storyboard",
-        provider: "gemini",
-        reason: "Invalid storyboard request payload",
-      });
-      return NextResponse.json(
-        { error: "Invalid request payload.", details: parsed.error.flatten() },
-        { status: 400 }
-      );
-    }
+        const model = "gemini-2.5-flash";
+        const ai = new GoogleGenAI({ apiKey });
+        const promptText = buildStoryboardPrompt(settings, voiceEnabled);
+        const imageParts = await loadReferenceImageParts(lockedRefs);
 
-    const settings = parsed.data.settings as unknown as WorkflowDirectorSettings;
-    const voiceEnabled = resolveVoiceToggle(settings);
-    const lockedRefs = (settings.reference_assets || []).filter(
-      (a) => a.lockAcrossRuns && a.kind !== "style_example"
+        const contents =
+          imageParts.length > 0 ? [...imageParts, promptText] : promptText;
+
+        const response = await ai.models.generateContent({
+          model,
+          contents,
+          config: {
+            responseMimeType: "application/json",
+            responseSchema: storyboardResponseSchema,
+            temperature: 0.65,
+          },
+        });
+
+        const rawText = response.text;
+        if (!rawText) {
+          return {
+            success: false as const,
+            error: "Gemini returned an empty storyboard response.",
+            status: 502,
+          };
+        }
+
+        const usage = (response as unknown as { usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number } }).usageMetadata;
+        const estCost = estimateGeminiTextCostUsd({
+          model,
+          inputTokens: usage?.promptTokenCount,
+          outputTokens: usage?.candidatesTokenCount,
+        });
+
+        await logApiCost({
+          userId: auth.user.id,
+          provider: `google:${model}`,
+          endpoint: "/api/ai-director/storyboard",
+          estimatedCostUsd: estCost || 0.005,
+          creditsCharged: 0,
+          metadata: {
+            refImages: imageParts.length,
+            durationSeconds: Number(settings.duration_seconds) === 30 ? 30 : 15,
+          },
+        });
+
+        const storyboard: StoryboardPlan = JSON.parse(rawText);
+        storyboard.voiceAndDialogueToggleState = voiceEnabled ? "ENABLED" : "DISABLED";
+        storyboard.scenes = (storyboard.scenes || []).map((scene) => ({
+          ...scene,
+          voiceAndDialogueStatus: voiceEnabled ? "ON" : "OFF",
+        }));
+
+        return {
+          success: true as const,
+          storyboard,
+        };
+      },
+      { endpoint: "/api/ai-director/storyboard", provider: "gemini" }
     );
 
-    const model = "gemini-2.5-flash";
-    const ai = new GoogleGenAI({ apiKey });
-    const promptText = buildStoryboardPrompt(settings, voiceEnabled);
-    const imageParts = await loadReferenceImageParts(lockedRefs);
-
-    const contents =
-      imageParts.length > 0 ? [...imageParts, promptText] : promptText;
-
-    const response = await ai.models.generateContent({
-      model,
-      contents,
-      config: {
-        responseMimeType: "application/json",
-        responseSchema: storyboardResponseSchema,
-        temperature: 0.65,
-      },
-    });
-
-    const rawText = response.text;
-    if (!rawText) {
-      await refundCredits({
-        userId: auth.user.id,
-        amount: creditCost,
-        endpoint: "/api/ai-director/storyboard",
-        provider: "gemini",
-        reason: "Empty storyboard response",
-      });
-      return NextResponse.json(
-        { error: "Gemini returned an empty storyboard response." },
-        { status: 502 }
-      );
+    if (!execResult.ok) {
+      return execResult.response;
     }
-
-    const usage = (response as unknown as { usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number } }).usageMetadata;
-    const estCost = estimateGeminiTextCostUsd({
-      model,
-      inputTokens: usage?.promptTokenCount,
-      outputTokens: usage?.candidatesTokenCount,
-    });
-
-    await logApiCost({
-      userId: auth.user.id,
-      provider: `google:${model}`,
-      endpoint: "/api/ai-director/storyboard",
-      estimatedCostUsd: estCost || 0.005,
-      creditsCharged: 0,
-      metadata: {
-        refImages: imageParts.length,
-        durationSeconds: Number(settings.duration_seconds) === 30 ? 30 : 15,
-      },
-    });
-
-    const storyboard: StoryboardPlan = JSON.parse(rawText);
-    storyboard.voiceAndDialogueToggleState = voiceEnabled ? "ENABLED" : "DISABLED";
-    storyboard.scenes = (storyboard.scenes || []).map((scene) => ({
-      ...scene,
-      voiceAndDialogueStatus: voiceEnabled ? "ON" : "OFF",
-    }));
 
     return NextResponse.json({
       ok: true,
-      storyboard,
+      storyboard: execResult.data.storyboard,
     });
   } catch (err: unknown) {
-    await refundCredits({
-      userId: auth.user.id,
-      amount: creditCost,
-      endpoint: "/api/ai-director/storyboard",
-      provider: "gemini",
-      reason: err instanceof Error ? err.message : "Failed to generate storyboard",
-    });
     const message = err instanceof Error ? err.message : "Failed to generate storyboard.";
     return NextResponse.json({ error: message }, { status: 500 });
   }

@@ -2,7 +2,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAuthenticatedUser } from "@/lib/api-guard";
-import { checkAndDeductCredits, refundCredits } from "@/lib/billing/credits";
+import { CREDIT_COSTS, withCredits } from "@/lib/billing/credits";
 
 type JsonObject = Record<string, unknown>;
 type SupportedAspectRatio = "1:1" | "9:16" | "16:9" | "4:5";
@@ -160,7 +160,7 @@ function sanitizePromptText(input: string): string {
   return input
     .replace(/\b(pixar|disney|dreamworks|ghibli|illumination|nickelodeon|cartoon network|sora|marvel|dc comics)\b/gi, "stylized")
     .replace(/\b(teenage mutant ninja turtles?|ninja turtles?|tmnt|michelangelo|leonardo|donatello|raphael)\b/gi, "original stylized cartoon turtle")
-    .replace(/\b(super mario|mario|luigi|sonic|pikachu|pokemon|pokÃƒÆ’Ã‚Â©mon|spider-?man|batman|superman|mickey mouse|spongebob|minion|minions)\b/gi, "original stylized cartoon character")
+    .replace(/\b(super mario|mario|luigi|sonic|pikachu|pokemon|pokÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â©mon|spider-?man|batman|superman|mickey mouse|spongebob|minion|minions)\b/gi, "original stylized cartoon character")
     .trim();
 }
 
@@ -530,15 +530,13 @@ export async function POST(request: NextRequest) {
     duration: parsedBody.data.scene.duration,
   };
 
-  const creditRes = await checkAndDeductCredits({
-    userId: auth.user.id,
-    cost: REEL_CREDITS_COST,
-    endpoint: "/api/generate-reel",
-    provider: "openrouter_video",
-  });
-  if (!creditRes.ok) return creditRes.response;
-
-  try {
+  const reelCost = CREDIT_COSTS.heroClip;
+  const reelRef = `generate-reel:${auth.user.id}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
+  const execRes = await withCredits(
+    auth.user.id,
+    reelCost,
+    reelRef,
+    async () => {
     const reelDuration: "15" | "30" =
       body.reelDuration === "30" ? "30" : "15";
     const aspectRatio: SupportedAspectRatio =
@@ -633,40 +631,28 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    return NextResponse.json({
-      success: true,
-      provider: "openrouter",
-      model: process.env.OPENROUTER_VIDEO_MODEL || DEFAULT_VIDEO_MODEL,
-      jobId,
-      scene: sceneNumber,
-      aspectRatio,
-      scenePlan: detailedScene,
-      video: {
-        uri: videoUrl,
-        url: videoUrl,
-        available: true,
-      },
-      message: "Reel scene generated successfully.",
-    });
-  } catch (error) {
-    console.error("[Postoll] Generate reel error:", error);
-    try {
-      await refundCredits({
-        userId: auth.user.id,
-        amount: REEL_CREDITS_COST,
-        endpoint: "/api/generate-reel",
-        provider: "openrouter_video",
-        reason: "Video generation failed",
-      });
-    } catch (refundErr) {
-      console.error("[Postoll] Reel refund error:", refundErr);
-    }
-    return NextResponse.json(
-      {
-        success: false,
-        error: "Unable to generate reel scene.",
-      },
-      { status: 500 }
-    );
-  }
+    return {
+      success: true as const,
+      response: NextResponse.json({
+        success: true,
+        provider: "openrouter",
+        model: process.env.OPENROUTER_VIDEO_MODEL || DEFAULT_VIDEO_MODEL,
+        jobId,
+        scene: sceneNumber,
+        aspectRatio,
+        scenePlan: detailedScene,
+        video: {
+          uri: videoUrl,
+          url: videoUrl,
+          available: true,
+        },
+        message: "Reel scene generated successfully.",
+      }),
+    };
+  },
+  { endpoint: "/api/generate-reel", provider: "openrouter_video" }
+);
+  if (!execRes.ok) return execRes.response;
+  if (!execRes.data.success) return execRes.data.response;
+  return execRes.data.response;
 }

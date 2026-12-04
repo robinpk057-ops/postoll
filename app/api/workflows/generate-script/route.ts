@@ -1,13 +1,12 @@
-// Auth type: (a) user session via requireAuthenticatedUser
+﻿// Auth type: (a) user session via requireAuthenticatedUser
 import { NextRequest, NextResponse } from "next/server";
 import OpenAI from "openai";
 import { z } from "zod";
 import { requireAuthenticatedUser } from "@/lib/api-guard";
 import {
-  checkAndDeductCredits,
   CREDIT_COSTS,
   logApiCost,
-  refundCredits,
+  withCredits,
 } from "@/lib/billing/credits";
 
 const generateScriptBodySchema = z
@@ -149,52 +148,50 @@ export async function POST(request: NextRequest) {
   }
 
   const creditCost = CREDIT_COSTS.caption;
-  const deducted = await checkAndDeductCredits({
-    userId: auth.user.id,
-    cost: creditCost,
-    endpoint: "/api/workflows/generate-script",
-    provider: "openai",
-    estimatedCostUsd: 0.002,
-  });
-  if (!deducted.ok) return deducted.response;
+  const debitRef = `workflows-generate-script:${auth.user.id}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
 
   try {
-    const context = [
-      `Content request:\n${contentDescription}`,
-      `Source:\n${source || "ai_generated"}`,
-      `Content types:\n${
-        formats.length > 0
-          ? formats.join(", ")
-          : [wantsPost ? "Post" : "", wantsReel ? "Reel" : ""]
-              .filter(Boolean)
-              .join(", ")
-      }`,
-      `Visual styles:\n${styles.length > 0 ? styles.join(", ") : "Not specified"}`,
-      `Brand/page name:\n${brandName || "Not specified"}`,
-      `Logo enabled:\n${body.showLogo === true ? "Yes" : "No"}`,
-      `Brand/page name enabled:\n${body.showPageName === true ? "Yes" : "No"}`,
-      `Text overlay:\n${body.textOverlay === true ? "Yes" : "No"}`,
-      `Video mode:\n${cleanString(body.videoMode) || "Not specified"}`,
-      `Voice over:\n${body.voiceOver === true ? "Yes" : "No"}`,
-      `Voice type:\n${cleanString(body.voiceType) || "Not specified"}`,
-      `Voice style:\n${cleanString(body.voiceStyle) || "Not specified"}`,
-      `AI character:\n${body.characterEnabled === true ? "Yes" : "No"}`,
-      `Character type:\n${cleanString(body.characterType) || "Not specified"}`,
-      `Character gender:\n${cleanString(body.characterGender) || "Not specified"}`,
-      `Character age:\n${cleanString(body.characterAge) || "Not specified"}`,
-      `Target countries:\n${targetCountries.length > 0 ? targetCountries.join(", ") : "Not specified"}`,
-      `Background music:\n${body.backgroundMusic === true ? "Yes" : "No"}`,
-      `Content language:\n${language}`,
-      `Video language:\n${videoLanguage}`,
-      `Uploaded-content description:\n${cleanString(body.uploadDescription) || "Not applicable"}`,
-      `Generate caption:\n${body.generateCaption !== false ? "Yes" : "No"}`,
-      `Generate hashtags:\n${body.generateHashtags !== false ? "Yes" : "No"}`,
-      `Generate description:\n${body.generateDescription !== false ? "Yes" : "No"}`,
-      `Add subtitles:\n${body.addSubtitles === true ? "Yes" : "No"}`,
-      `Auto edit video:\n${body.autoEdit === true ? "Yes" : "No"}`,
-    ].join("\n\n");
+    const execResult = await withCredits(
+      auth.user.id,
+      creditCost,
+      debitRef,
+      async () => {
+        const context = [
+          `Content request:\n${contentDescription}`,
+          `Source:\n${source || "ai_generated"}`,
+          `Content types:\n${
+            formats.length > 0
+              ? formats.join(", ")
+              : [wantsPost ? "Post" : "", wantsReel ? "Reel" : ""]
+                  .filter(Boolean)
+                  .join(", ")
+          }`,
+          `Visual styles:\n${styles.length > 0 ? styles.join(", ") : "Not specified"}`,
+          `Brand/page name:\n${brandName || "Not specified"}`,
+          `Logo enabled:\n${body.showLogo === true ? "Yes" : "No"}`,
+          `Brand/page name enabled:\n${body.showPageName === true ? "Yes" : "No"}`,
+          `Text overlay:\n${body.textOverlay === true ? "Yes" : "No"}`,
+          `Video mode:\n${cleanString(body.videoMode) || "Not specified"}`,
+          `Voice over:\n${body.voiceOver === true ? "Yes" : "No"}`,
+          `Voice type:\n${cleanString(body.voiceType) || "Not specified"}`,
+          `Voice style:\n${cleanString(body.voiceStyle) || "Not specified"}`,
+          `AI character:\n${body.characterEnabled === true ? "Yes" : "No"}`,
+          `Character type:\n${cleanString(body.characterType) || "Not specified"}`,
+          `Character gender:\n${cleanString(body.characterGender) || "Not specified"}`,
+          `Character age:\n${cleanString(body.characterAge) || "Not specified"}`,
+          `Target countries:\n${targetCountries.length > 0 ? targetCountries.join(", ") : "Not specified"}`,
+          `Background music:\n${body.backgroundMusic === true ? "Yes" : "No"}`,
+          `Content language:\n${language}`,
+          `Video language:\n${videoLanguage}`,
+          `Uploaded-content description:\n${cleanString(body.uploadDescription) || "Not applicable"}`,
+          `Generate caption:\n${body.generateCaption !== false ? "Yes" : "No"}`,
+          `Generate hashtags:\n${body.generateHashtags !== false ? "Yes" : "No"}`,
+          `Generate description:\n${body.generateDescription !== false ? "Yes" : "No"}`,
+          `Add subtitles:\n${body.addSubtitles === true ? "Yes" : "No"}`,
+          `Auto edit video:\n${body.autoEdit === true ? "Yes" : "No"}`,
+        ].join("\n\n");
 
-    const prompt = `You are Postoll's content strategy and script generation engine.
+        const prompt = `You are Postoll's content strategy and script generation engine.
 Create TWO independent content strategies:
 1. Reel Script
 2. Post Script
@@ -217,57 +214,74 @@ Return ONLY valid JSON:
   "postScript": "string"
 }`;
 
-    const model = process.env.POSTOLL_SCRIPT_MODEL?.trim() || "gpt-4o-mini";
-    const openai = new OpenAI({ apiKey });
+        const model = process.env.POSTOLL_SCRIPT_MODEL?.trim() || "gpt-4o-mini";
+        const openai = new OpenAI({ apiKey });
 
-    const response = await openai.responses.create({
-      model,
-      input: prompt,
-      temperature: 0.8,
-    });
+        const response = await openai.responses.create({
+          model,
+          input: prompt,
+          temperature: 0.8,
+        });
 
-    const outputText = response.output_text?.trim();
-    if (!outputText) {
-      throw new Error("Postoll did not receive a script from the AI model.");
+        const outputText = response.output_text?.trim();
+        if (!outputText) {
+          return {
+            success: false as const,
+            error: "Postoll did not receive a script from the AI model.",
+            status: 500,
+          };
+        }
+
+        const generated = parseJsonResponse(outputText);
+        const result: GeneratedScripts = {
+          reelScript: wantsReel ? generated.reelScript : "",
+          postScript: wantsPost ? generated.postScript : "",
+        };
+
+        if (wantsReel && !result.reelScript) {
+          return {
+            success: false as const,
+            error: "Postoll was unable to generate the Reel Script.",
+            status: 500,
+          };
+        }
+        if (wantsPost && !result.postScript) {
+          return {
+            success: false as const,
+            error: "Postoll was unable to generate the Post Script.",
+            status: 500,
+          };
+        }
+
+        await logApiCost({
+          userId: auth.user.id,
+          provider: `openai:${model}`,
+          endpoint: "/api/workflows/generate-script",
+          estimatedCostUsd: 0.002,
+          creditsCharged: 0,
+          metadata: { wantsReel, wantsPost },
+        });
+
+        return {
+          success: true as const,
+          reelScript: result.reelScript,
+          postScript: result.postScript,
+        };
+      },
+      { endpoint: "/api/workflows/generate-script", provider: "openai" }
+    );
+
+    if (!execResult.ok) {
+      return execResult.response;
     }
-
-    const generated = parseJsonResponse(outputText);
-    const result: GeneratedScripts = {
-      reelScript: wantsReel ? generated.reelScript : "",
-      postScript: wantsPost ? generated.postScript : "",
-    };
-
-    if (wantsReel && !result.reelScript) {
-      throw new Error("Postoll was unable to generate the Reel Script.");
-    }
-    if (wantsPost && !result.postScript) {
-      throw new Error("Postoll was unable to generate the Post Script.");
-    }
-
-    await logApiCost({
-      userId: auth.user.id,
-      provider: `openai:${model}`,
-      endpoint: "/api/workflows/generate-script",
-      estimatedCostUsd: 0.002,
-      creditsCharged: 0,
-      metadata: { wantsReel, wantsPost },
-    });
 
     return NextResponse.json({
       success: true,
-      reelScript: result.reelScript,
-      postScript: result.postScript,
+      reelScript: execResult.data.reelScript,
+      postScript: execResult.data.postScript,
     });
   } catch (error: unknown) {
     console.error("workflows/generate-script error:", error);
-    await refundCredits({
-      userId: auth.user.id,
-      amount: creditCost,
-      endpoint: "/api/workflows/generate-script",
-      provider: "openai",
-      reason: error instanceof Error ? error.message : "Script generation failed",
-    });
-
     return NextResponse.json(
       { success: false, error: "Unable to generate workflow scripts." },
       { status: 500 }

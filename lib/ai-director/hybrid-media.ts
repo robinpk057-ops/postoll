@@ -1,10 +1,10 @@
-import { safeFetch, getAllowedMediaHosts } from "@/lib/security/safeFetch";
+﻿import { safeFetch, getAllowedMediaHosts } from "@/lib/security/safeFetch";
 import "server-only";
 
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { checkAndDeductCredits, CREDIT_COSTS, logApiCost, refundCredits } from "@/lib/billing/credits";
+import { CREDIT_COSTS, logApiCost, withCredits } from "@/lib/billing/credits";
 
 export interface HybridSceneInput {
   sceneNumber: number;
@@ -111,65 +111,56 @@ export async function synthesizeElevenLabsVoiceover(params: {
   const cleanText = params.scriptText.replace(/\s+/g, " ").trim().slice(0, 1500);
   if (!apiKey || !cleanText) return null;
 
-  const deducted = await checkAndDeductCredits({
-    userId: params.userId,
-    cost: CREDIT_COSTS.voiceover,
-    endpoint: "/api/ai-director/stitch-publish:tts",
-    provider: "elevenlabs",
-    metadata: { chars: cleanText.length, voiceId },
-  });
-  if (!deducted.ok) return null;
+  const ttsRef = `tts:${params.userId}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
+  const ttsExec = await withCredits(
+    params.userId,
+    CREDIT_COSTS.voiceover,
+    ttsRef,
+    async () => {
+      const res = await fetch(
+        `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}`,
+        {
+          method: "POST",
+          headers: {
+            "xi-api-key": apiKey,
+            "Content-Type": "application/json",
+            Accept: "audio/mpeg",
+          },
+          body: JSON.stringify({
+            text: cleanText,
+            model_id: process.env.ELEVENLABS_MODEL_ID || "eleven_turbo_v2_5",
+          }),
+        }
+      );
 
-  try {
-    const res = await fetch(
-      `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}`,
-      {
-        method: "POST",
-        headers: {
-          "xi-api-key": apiKey,
-          "Content-Type": "application/json",
-          Accept: "audio/mpeg",
-        },
-        body: JSON.stringify({
-          text: cleanText,
-          model_id: process.env.ELEVENLABS_MODEL_ID || "eleven_turbo_v2_5",
-        }),
+      if (!res.ok) {
+        throw new Error(`ElevenLabs TTS failed with HTTP ${res.status}`);
       }
-    );
 
-    if (!res.ok) {
-      throw new Error(`ElevenLabs TTS failed with HTTP ${res.status}`);
-    }
+      const buf = Buffer.from(await res.arrayBuffer());
+      if (buf.length === 0) {
+        throw new Error("ElevenLabs returned empty audio buffer");
+      }
 
-    const buf = Buffer.from(await res.arrayBuffer());
-    if (buf.length === 0) {
-      throw new Error("ElevenLabs returned empty audio buffer");
-    }
+      const outMp3 = path.join(params.workDir, "voiceover.mp3");
+      fs.writeFileSync(outMp3, buf);
 
-    const outMp3 = path.join(params.workDir, "voiceover.mp3");
-    fs.writeFileSync(outMp3, buf);
+      const estCost = Number(((cleanText.length / 1000) * 0.04).toFixed(6));
+      await logApiCost({
+        userId: params.userId,
+        provider: "elevenlabs:tts",
+        endpoint: "/api/ai-director/stitch-publish:tts",
+        estimatedCostUsd: estCost,
+        creditsCharged: 0,
+        metadata: { chars: cleanText.length },
+      });
 
-    const estCost = Number(((cleanText.length / 1000) * 0.04).toFixed(6));
-    await logApiCost({
-      userId: params.userId,
-      provider: "elevenlabs:tts",
-      endpoint: "/api/ai-director/stitch-publish:tts",
-      estimatedCostUsd: estCost,
-      creditsCharged: 0,
-      metadata: { chars: cleanText.length },
-    });
+      return outMp3;
+    },
+    { endpoint: "/api/ai-director/stitch-publish:tts", provider: "elevenlabs" }
+  ).catch(() => null);
 
-    return outMp3;
-  } catch (err) {
-    await refundCredits({
-      userId: params.userId,
-      amount: CREDIT_COSTS.voiceover,
-      endpoint: "/api/ai-director/stitch-publish:tts",
-      provider: "elevenlabs",
-      reason: err instanceof Error ? err.message : "TTS synthesis failed",
-    });
-    return null;
-  }
+  return ttsExec && ttsExec.ok ? ttsExec.data : null;
 }
 
 export async function generateStillClipWithZoompan(params: {
@@ -191,60 +182,50 @@ export async function generateStillClipWithZoompan(params: {
       : null;
 
   if (!stillUrl) {
-    const deducted = await checkAndDeductCredits({
-      userId: params.userId,
-      cost: CREDIT_COSTS.stillScene,
-      endpoint: "/api/ai-director/stitch-publish:still",
-      provider: "gemini_image",
-      estimatedCostUsd: 0.04,
-      metadata: { sceneNumber: params.scene.sceneNumber },
-    });
-    if (!deducted.ok) {
+    const stillRef = `still:${params.userId}:${params.scene.sceneNumber}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
+    const stillExec = await withCredits(
+      params.userId,
+      CREDIT_COSTS.stillScene,
+      stillRef,
+      async () => {
+        const prompt = String(
+          params.scene.visualPrompt || params.scene.description || "High-detail vertical visual frame"
+        ).slice(0, 1200);
+
+        const imgRes = await fetch(`${params.origin}/api/generate-image`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(params.cookieHeader ? { cookie: params.cookieHeader } : {}),
+          },
+          body: JSON.stringify({
+            prompt,
+            aspectRatio: params.aspectRatio,
+            referenceImageUrl: params.previousFrameUrl || params.referenceImageUrl,
+          }),
+        });
+
+        const imgJson = (await imgRes.json().catch(() => ({}))) as Record<string, unknown>;
+        const resolvedUrl =
+          typeof imgJson.imageUrl === "string" && imgJson.imageUrl.startsWith("http")
+            ? imgJson.imageUrl
+            : typeof imgJson.url === "string" && imgJson.url.startsWith("http")
+            ? imgJson.url
+            : null;
+
+        if (!imgRes.ok || !resolvedUrl) {
+          throw new Error(
+            typeof imgJson.error === "string" ? imgJson.error : "Failed to generate still scene image"
+          );
+        }
+        return resolvedUrl;
+      },
+      { endpoint: "/api/ai-director/stitch-publish:still", provider: "gemini_image" }
+    );
+    if (!stillExec.ok) {
       throw new Error("Insufficient credits for still scene generation.");
     }
-
-    try {
-      const prompt = String(
-        params.scene.visualPrompt || params.scene.description || "High-detail vertical visual frame"
-      ).slice(0, 1200);
-
-      const imgRes = await fetch(`${params.origin}/api/generate-image`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(params.cookieHeader ? { cookie: params.cookieHeader } : {}),
-        },
-        body: JSON.stringify({
-          prompt,
-          aspectRatio: params.aspectRatio,
-          referenceImageUrl: params.previousFrameUrl || params.referenceImageUrl,
-        }),
-      });
-
-      const imgJson = (await imgRes.json().catch(() => ({}))) as Record<string, unknown>;
-      const resolvedUrl =
-        typeof imgJson.imageUrl === "string" && imgJson.imageUrl.startsWith("http")
-          ? imgJson.imageUrl
-          : typeof imgJson.url === "string" && imgJson.url.startsWith("http")
-          ? imgJson.url
-          : null;
-
-      if (!imgRes.ok || !resolvedUrl) {
-        throw new Error(
-          typeof imgJson.error === "string" ? imgJson.error : "Failed to generate still scene image"
-        );
-      }
-      stillUrl = resolvedUrl;
-    } catch (err) {
-      await refundCredits({
-        userId: params.userId,
-        amount: CREDIT_COSTS.stillScene,
-        endpoint: "/api/ai-director/stitch-publish:still",
-        provider: "gemini_image",
-        reason: err instanceof Error ? err.message : "Still image generation failed",
-      });
-      throw err;
-    }
+    stillUrl = stillExec.data;
   }
 
   const rawImgPath = path.join(params.workDir, `still-${params.scene.sceneNumber}.png`);

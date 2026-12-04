@@ -1,4 +1,4 @@
-// Auth type: (a) user session via requireAuthenticatedUser
+﻿// Auth type: (a) user session via requireAuthenticatedUser
 import { NextRequest, NextResponse } from "next/server";
 import fs from "node:fs";
 import os from "node:os";
@@ -7,7 +7,7 @@ import { execFileSync } from "node:child_process";
 import ffmpegPath from "ffmpeg-static";
 import { z } from "zod";
 import { requireAuthenticatedUser } from "@/lib/api-guard";
-import { checkAndDeductCredits, CREDIT_COSTS, refundCredits } from "@/lib/billing/credits";
+import { CREDIT_COSTS, withCredits } from "@/lib/billing/credits";
 import { createClient } from "@/lib/supabase/server";
 import { validateSafetyText } from "@/lib/safety-guardrail";
 import { safeFetch, getAllowedMediaHosts } from "@/lib/security/safeFetch";
@@ -358,67 +358,69 @@ export async function POST(req: NextRequest) {
             : null;
 
         if (!clipUrl) {
-          const heroDeduct = await checkAndDeductCredits({
-            userId: user.id,
-            cost: CREDIT_COSTS.heroClip,
-            endpoint: "/api/ai-director/stitch-publish:hero-clip",
-            provider: "openrouter_video",
-            estimatedCostUsd: 0.24,
-            metadata: { jobId, sceneNumber: sceneNum },
-          });
-          if (!heroDeduct.ok) {
-            return heroDeduct.response;
-          }
-
-          try {
-            const genRes = await fetch(`${origin}/api/generate-reel`, {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-                ...(cookieHeader ? { cookie: cookieHeader } : {}),
-              },
-              body: JSON.stringify({
-                plan: {
-                  originalRequest: job.prompt || storyboard.angleSummary || "",
-                  title: storyboard.hook || "Postoll Reel",
-                  concept: storyboard.angleSummary || "",
-                  reelProduction: {
-                    ...storyboard,
-                    scenes: activeScenes,
+          const heroRef = `stitch-publish:hero:${user.id}:${jobId}:scene-${sceneNum}:${Date.now()}`;
+          const heroExec = await withCredits(
+            user.id,
+            CREDIT_COSTS.heroClip,
+            heroRef,
+            async () => {
+              const genRes = await fetch(`${origin}/api/generate-reel`, {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json",
+                  ...(cookieHeader ? { cookie: cookieHeader } : {}),
+                },
+                body: JSON.stringify({
+                  plan: {
+                    originalRequest: job.prompt || storyboard.angleSummary || "",
+                    title: storyboard.hook || "Postoll Reel",
+                    concept: storyboard.angleSummary || "",
+                    reelProduction: {
+                      ...storyboard,
+                      scenes: activeScenes,
+                    },
                   },
-                },
-                scene: {
-                  scene: sceneNum,
-                  description: String(sc.visualPrompt || sc.description || ""),
-                  duration: `${heroDurationSec} seconds`,
-                },
-                reelDuration: String(targetSeconds) as "15" | "30",
-                aspectRatio: job.aspect_ratio || "9:16",
-                hasReferenceImage: Boolean(workflowRefImageUrl || storyboard.characterAndVisualAnchor),
-                referenceImageUrl: workflowRefImageUrl,
-                previousFrameUrl: null,
-                voiceAndDialogueEnabled: voiceEnabled,
-              }),
-            });
+                  scene: {
+                    scene: sceneNum,
+                    description: String(sc.visualPrompt || sc.description || ""),
+                    duration: `${heroDurationSec} seconds`,
+                  },
+                  reelDuration: String(targetSeconds) as "15" | "30",
+                  aspectRatio: job.aspect_ratio || "9:16",
+                  hasReferenceImage: Boolean(workflowRefImageUrl || storyboard.characterAndVisualAnchor),
+                  referenceImageUrl: workflowRefImageUrl,
+                  previousFrameUrl: null,
+                  voiceAndDialogueEnabled: voiceEnabled,
+                }),
+              });
 
-            const genJson = await genRes.json();
-            if (!genRes.ok || !genJson?.video?.url) {
-              throw new Error(genJson?.error || `Failed to generate hero clip scene ${sceneNum}.`);
-            }
-            clipUrl = String(genJson.video.url);
-          } catch (heroErr) {
-            await refundCredits({
-              userId: user.id,
-              amount: CREDIT_COSTS.heroClip,
+              const genJson = await genRes.json();
+              if (!genRes.ok || !genJson?.video?.url) {
+                return {
+                  success: false as const,
+                  error: genJson?.error || `Failed to generate hero clip scene ${sceneNum}.`,
+                };
+              }
+              return {
+                success: true as const,
+                url: String(genJson.video.url),
+              };
+            },
+            {
               endpoint: "/api/ai-director/stitch-publish:hero-clip",
               provider: "openrouter_video",
-              reason: heroErr instanceof Error ? heroErr.message : "Hero clip failed",
-            });
-            throw heroErr;
+              note: JSON.stringify({ jobId, sceneNumber: sceneNum }),
+            }
+          );
+
+          if (!heroExec.ok) {
+            return heroExec.response;
           }
+          clipUrl = heroExec.data.url ?? null;
         }
 
         const clipFile = path.join(workDir, `hero-clip-${sceneNum}.mp4`);
+        if (!clipUrl) { throw new Error("Missing hero clip URL for hero scene."); }
         const clipDownload = await safeFetch(clipUrl, {
           allowedHosts: getAllowedMediaHosts(),
           maxBytes: 50 * 1024 * 1024,
@@ -629,3 +631,4 @@ export async function POST(req: NextRequest) {
     fs.rmSync(workDir, { recursive: true, force: true });
   }
 }
+

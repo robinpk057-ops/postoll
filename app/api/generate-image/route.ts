@@ -1,4 +1,4 @@
-import { jsonErrorResponse } from "@/lib/security/errorResponse";
+﻿import { jsonErrorResponse } from "@/lib/security/errorResponse";
 import { safeFetch, getAllowedMediaHosts } from "@/lib/security/safeFetch";
 // Auth type: (a) user session via requireAuthenticatedUser
 import { NextRequest, NextResponse } from "next/server";
@@ -7,10 +7,9 @@ import { GoogleGenAI } from "@google/genai";
 import { z } from "zod";
 import { requireAuthenticatedUser } from "@/lib/api-guard";
 import {
-  checkAndDeductCredits,
   CREDIT_COSTS,
   logApiCost,
-  refundCredits,
+  withCredits,
 } from "@/lib/billing/credits";
 
 type SupportedAspectRatio = "1:1" | "9:16" | "16:9" | "4:5";
@@ -328,34 +327,20 @@ export async function POST(request: NextRequest) {
   });
   if (!auth.ok) return auth.response;
 
+  const rawBody: unknown = await request.json().catch(() => null);
+  const parsedBody = generateImageBodySchema.safeParse(rawBody);
+  if (!parsedBody.success) {
+    return NextResponse.json(
+      { error: "Invalid request payload.", details: parsedBody.error.flatten() },
+      { status: 400 }
+    );
+  }
+
+  const body: GenerateImageBody = parsedBody.data;
   const creditCost = CREDIT_COSTS.image;
-  const creditRes = await checkAndDeductCredits({
-    userId: auth.user.id,
-    cost: creditCost,
-    endpoint: "/api/generate-image",
-    provider: "gemini_image",
-    estimatedCostUsd: 0.04,
-  });
-  if (!creditRes.ok) return creditRes.response;
+  const debitRef = `generate-image:${auth.user.id}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
 
   try {
-    const rawBody: unknown = await request.json().catch(() => null);
-    const parsedBody = generateImageBodySchema.safeParse(rawBody);
-    if (!parsedBody.success) {
-      await refundCredits({
-        userId: auth.user.id,
-        amount: creditCost,
-        endpoint: "/api/generate-image",
-        provider: "gemini_image",
-        reason: "Invalid request payload",
-      });
-      return NextResponse.json(
-        { error: "Invalid request payload.", details: parsedBody.error.flatten() },
-        { status: 400 }
-      );
-    }
-
-    const body: GenerateImageBody = parsedBody.data;
     const aspectRatio: SupportedAspectRatio = body.aspectRatio || "1:1";
     const targetSize = getTargetDimensions(aspectRatio);
 
@@ -407,7 +392,11 @@ export async function POST(request: NextRequest) {
         };
       } else if (/^https:\/\//i.test(body.referenceImage.trim())) {
         try {
-          const imgRes = await safeFetch(body.referenceImage.trim(), { allowedHosts: getAllowedMediaHosts(), maxBytes: 15 * 1024 * 1024, timeoutMs: 12_000 });
+          const imgRes = await safeFetch(body.referenceImage.trim(), {
+            allowedHosts: getAllowedMediaHosts(),
+            maxBytes: 15 * 1024 * 1024,
+            timeoutMs: 12_000,
+          });
           if (imgRes.response.ok) {
             const ct = imgRes.response.headers.get("content-type") || "image/jpeg";
             if (ct.startsWith("image/")) {
@@ -488,77 +477,74 @@ QUALITY:
       finalPrompt += `\nAVOID:\n${avoidItems}`;
     }
 
-    let imageBuffer: Buffer | null = null;
-    let providerUsed = "";
+    const execResult = await withCredits(
+      auth.user.id,
+      creditCost,
+      debitRef,
+      async () => {
+        let imageBuffer: Buffer | null = null;
+        let providerUsed = "";
 
-    const geminiApiKey = process.env.GEMINI_API_KEY?.trim();
-    const geminiModel =
-      process.env.GEMINI_IMAGE_MODEL || "gemini-2.5-flash-image";
+        const geminiApiKey = process.env.GEMINI_API_KEY?.trim();
+        const geminiModel =
+          process.env.GEMINI_IMAGE_MODEL || "gemini-2.5-flash-image";
 
-    if (geminiApiKey) {
-      try {
-        const ai = new GoogleGenAI({ apiKey: geminiApiKey });
-        const contents = refInlineData
-          ? [
-              {
-                inlineData: {
-                  mimeType: refInlineData.mimeType,
-                  data: refInlineData.data,
-                },
+        if (geminiApiKey) {
+          try {
+            const ai = new GoogleGenAI({ apiKey: geminiApiKey });
+            const contents = refInlineData
+              ? [
+                  {
+                    inlineData: {
+                      mimeType: refInlineData.mimeType,
+                      data: refInlineData.data,
+                    },
+                  },
+                  finalPrompt,
+                ]
+              : finalPrompt;
+
+            const response = await ai.models.generateContent({
+              model: geminiModel,
+              contents,
+              config: {
+                responseModalities: ["TEXT", "IMAGE"],
               },
-              finalPrompt,
-            ]
-          : finalPrompt;
+            });
 
-        const response = await ai.models.generateContent({
-          model: geminiModel,
-          contents,
-          config: {
-            responseModalities: ["TEXT", "IMAGE"],
-          },
-        });
+            const parts = response.candidates?.[0]?.content?.parts || [];
+            for (const part of parts) {
+              const data = part.inlineData?.data;
+              if (data) {
+                imageBuffer = Buffer.from(data, "base64");
+                break;
+              }
+            }
 
-        const parts = response.candidates?.[0]?.content?.parts || [];
-        for (const part of parts) {
-          const data = part.inlineData?.data;
-          if (data) {
-            imageBuffer = Buffer.from(data, "base64");
-            break;
+            if (imageBuffer) {
+              providerUsed = `gemini:${geminiModel}`;
+            }
+          } catch {
+            // Fall through to Cloudflare fallback
           }
         }
 
-        if (imageBuffer) {
-          providerUsed = `gemini:${geminiModel}`;
-        }
-      } catch {
-        // Fall through to Cloudflare fallback
-      }
-    }
+        if (!imageBuffer) {
+          const accountId = process.env.CLOUDFLARE_ACCOUNT_ID?.trim();
+          const apiToken = process.env.CLOUDFLARE_API_TOKEN?.trim();
 
-    if (!imageBuffer) {
-      const accountId = process.env.CLOUDFLARE_ACCOUNT_ID?.trim();
-      const apiToken = process.env.CLOUDFLARE_API_TOKEN?.trim();
+          if (!accountId || !apiToken) {
+            return {
+              success: false as const,
+              error:
+                "Gemini image generation failed and Cloudflare FLUX fallback is not configured.",
+              status: 500,
+            };
+          }
 
-      if (!accountId || !apiToken) {
-        await refundCredits({
-          userId: auth.user.id,
-          amount: creditCost,
-          endpoint: "/api/generate-image",
-          provider: "gemini_image",
-          reason: "Image generation failed and Cloudflare fallback not configured",
-        });
-        return NextResponse.json(
-          {
-            error:
-              "Gemini image generation failed and Cloudflare FLUX fallback is not configured.",
-          },
-          { status: 500 }
-        );
-      }
-
-      const model = "@cf/black-forest-labs/flux-1-schnell";
-      const url = `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/${model}`;
-      const cloudflarePrompt = `
+          const model = "@cf/black-forest-labs/flux-1-schnell";
+          const url = `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/${model}`;
+          const cloudflarePrompt = `
 Create a ${aspectRatio} studio image.
 Subject: ${mainSubject}
 Environment: ${environment}
@@ -570,116 +556,109 @@ Color: ${colorDirection}
 No text, no watermark, no logo.
 `.trim().slice(0, 2000);
 
-      const cloudflareResponse = await fetch(url, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${apiToken}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ prompt: cloudflarePrompt }),
-      });
+          const cloudflareResponse = await fetch(url, {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${apiToken}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ prompt: cloudflarePrompt }),
+          });
 
-      if (!cloudflareResponse.ok) {
-        await refundCredits({
-          userId: auth.user.id,
-          amount: creditCost,
-          endpoint: "/api/generate-image",
-          provider: "cloudflare",
-          reason: `Cloudflare image generation failed (${cloudflareResponse.status})`,
-        });
-        return NextResponse.json(
-          { error: "Cloudflare image generation failed.", provider: "cloudflare" },
-          { status: cloudflareResponse.status || 500 }
-        );
-      }
+          if (!cloudflareResponse.ok) {
+            return {
+              success: false as const,
+              error: "Cloudflare image generation failed.",
+              status: cloudflareResponse.status || 500,
+            };
+          }
 
-      const contentType = cloudflareResponse.headers.get("content-type") || "";
-      if (contentType.includes("image/")) {
-        imageBuffer = Buffer.from(await cloudflareResponse.arrayBuffer());
-      } else {
-        const data = (await cloudflareResponse.json().catch(() => ({}))) as {
-          result?: { image?: string; images?: string[] } | string;
-          image?: string;
-        };
-        const result = data?.result;
-        if (result && typeof result === "object" && typeof result.image === "string") {
-          imageBuffer = decodeBase64Image(result.image);
-        } else if (typeof result === "string") {
-          imageBuffer = decodeBase64Image(result);
-        } else if (
-          result &&
-          typeof result === "object" &&
-          Array.isArray(result.images) &&
-          typeof result.images[0] === "string"
-        ) {
-          imageBuffer = decodeBase64Image(result.images[0]);
-        } else if (typeof data?.image === "string") {
-          imageBuffer = decodeBase64Image(data.image);
+          const contentType = cloudflareResponse.headers.get("content-type") || "";
+          if (contentType.includes("image/")) {
+            imageBuffer = Buffer.from(await cloudflareResponse.arrayBuffer());
+          } else {
+            const data = (await cloudflareResponse.json().catch(() => ({}))) as {
+              result?: { image?: string; images?: string[] } | string;
+              image?: string;
+            };
+            const result = data?.result;
+            if (result && typeof result === "object" && typeof result.image === "string") {
+              imageBuffer = decodeBase64Image(result.image);
+            } else if (typeof result === "string") {
+              imageBuffer = decodeBase64Image(result);
+            } else if (
+              result &&
+              typeof result === "object" &&
+              Array.isArray(result.images) &&
+              typeof result.images[0] === "string"
+            ) {
+              imageBuffer = decodeBase64Image(result.images[0]);
+            } else if (typeof data?.image === "string") {
+              imageBuffer = decodeBase64Image(data.image);
+            }
+          }
+
+          if (imageBuffer) {
+            providerUsed = `cloudflare:${model}`;
+          }
         }
-      }
 
-      if (imageBuffer) {
-        providerUsed = `cloudflare:${model}`;
-      }
+        if (!imageBuffer) {
+          return {
+            success: false as const,
+            error: "Unable to generate a usable image.",
+            status: 500,
+          };
+        }
+
+        imageBuffer = await sharp(imageBuffer)
+          .resize(targetSize.width, targetSize.height, {
+            fit: "cover",
+            position: "centre",
+          })
+          .png()
+          .toBuffer();
+
+        const finalImageBuffer = shouldRenderText
+          ? await addExactText(
+              imageBuffer,
+              requestedText,
+              textStrategy?.placement,
+              textStrategy?.style
+            )
+          : imageBuffer;
+
+        await logApiCost({
+          userId: auth.user.id,
+          provider: providerUsed || "gemini_image",
+          endpoint: "/api/generate-image",
+          estimatedCostUsd: 0.04,
+          creditsCharged: 0,
+          metadata: { aspectRatio, textAdded: shouldRenderText },
+        });
+
+        return {
+          success: true as const,
+          payload: {
+            image: `data:image/png;base64,${finalImageBuffer.toString("base64")}`,
+            aspectRatio,
+            width: targetSize.width,
+            height: targetSize.height,
+            textAdded: shouldRenderText,
+            requestedText: shouldRenderText ? requestedText : "",
+            provider: providerUsed,
+          },
+        };
+      },
+      { endpoint: "/api/generate-image", provider: "gemini_image" }
+    );
+
+    if (!execResult.ok) {
+      return execResult.response;
     }
 
-    if (!imageBuffer) {
-      await refundCredits({
-        userId: auth.user.id,
-        amount: creditCost,
-        endpoint: "/api/generate-image",
-        provider: providerUsed || "gemini_image",
-        reason: "Unable to generate a usable image",
-      });
-      return NextResponse.json(
-        { error: "Unable to generate a usable image." },
-        { status: 500 }
-      );
-    }
-
-    imageBuffer = await sharp(imageBuffer)
-      .resize(targetSize.width, targetSize.height, {
-        fit: "cover",
-        position: "centre",
-      })
-      .png()
-      .toBuffer();
-
-    const finalImageBuffer = shouldRenderText
-      ? await addExactText(
-          imageBuffer,
-          requestedText,
-          textStrategy?.placement,
-          textStrategy?.style
-        )
-      : imageBuffer;
-
-    await logApiCost({
-      userId: auth.user.id,
-      provider: providerUsed || "gemini_image",
-      endpoint: "/api/generate-image",
-      estimatedCostUsd: 0.04,
-      creditsCharged: 0,
-      metadata: { aspectRatio, textAdded: shouldRenderText },
-    });
-
-    return NextResponse.json({
-      image: `data:image/png;base64,${finalImageBuffer.toString("base64")}`,
-      aspectRatio,
-      width: targetSize.width,
-      height: targetSize.height,
-      textAdded: shouldRenderText,
-      requestedText: shouldRenderText ? requestedText : "",
-      provider: providerUsed,
-    });
+    return NextResponse.json(execResult.data.payload);
   } catch (error) {
-    await refundCredits({
-      userId: auth.user.id,
-      amount: creditCost,
-      endpoint: "/api/generate-image",
-      provider: "gemini_image",
-      reason: error instanceof Error ? error.message : "Unable to generate image",
-    });
     return jsonErrorResponse("Unable to generate image.", 500, error);
   }
 }

@@ -1,13 +1,12 @@
-import { jsonErrorResponse } from "@/lib/security/errorResponse";
+﻿import { jsonErrorResponse } from "@/lib/security/errorResponse";
 // Auth type: (a) user session via requireAuthenticatedUser
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAuthenticatedUser } from "@/lib/api-guard";
 import {
-  checkAndDeductCredits,
   CREDIT_COSTS,
   logApiCost,
-  refundCredits,
+  withCredits,
 } from "@/lib/billing/credits";
 
 type ContentType = "post" | "reel";
@@ -836,142 +835,134 @@ export async function POST(request: NextRequest) {
   });
   if (!auth.ok) return auth.response;
 
+  const rawBody: unknown = await request.json().catch(() => null);
+  const parsed = generatePlanBodySchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: "Invalid request payload.", details: parsed.error.flatten() },
+      { status: 400 }
+    );
+  }
+
+  const body = parsed.data;
   const creditCost = CREDIT_COSTS.storyboard;
-  const deducted = await checkAndDeductCredits({
-    userId: auth.user.id,
-    cost: creditCost,
-    endpoint: "/api/generate-plan",
-    provider: "openrouter",
-    estimatedCostUsd: 0.005,
-  });
-  if (!deducted.ok) return deducted.response;
+  const debitRef = `generate-plan:${auth.user.id}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
 
   try {
-    const rawBody: unknown = await request.json().catch(() => null);
-    const parsed = generatePlanBodySchema.safeParse(rawBody);
-    if (!parsed.success) {
-      await refundCredits({
-        userId: auth.user.id,
-        amount: creditCost,
-        endpoint: "/api/generate-plan",
-        provider: "openrouter",
-        reason: "Invalid request payload",
-      });
-      return NextResponse.json(
-        { error: "Invalid request payload.", details: parsed.error.flatten() },
-        { status: 400 }
-      );
-    }
+    const execResult = await withCredits(
+      auth.user.id,
+      creditCost,
+      debitRef,
+      async () => {
+        const idea = body.idea;
+        const contentTypes = normalizeContentTypes(body);
+        const reelDuration = getReelDuration(body, contentTypes);
+        const needsReel = contentTypes.includes("reel");
+        const apiKey = getOpenRouterApiKey();
+        const model = getPlanModel();
 
-    const body = parsed.data;
-    const idea = body.idea;
-    const contentTypes = normalizeContentTypes(body);
-    const reelDuration = getReelDuration(body, contentTypes);
-    const needsReel = contentTypes.includes("reel");
-    const apiKey = getOpenRouterApiKey();
-    const model = getPlanModel();
+        const stage1 = await callOpenRouter(
+          apiKey,
+          model,
+          "STAGE 1",
+          buildStage1SystemPrompt(),
+          buildStage1UserPrompt(idea, contentTypes, reelDuration)
+        );
 
-    const stage1 = await callOpenRouter(
-      apiKey,
-      model,
-      "STAGE 1",
-      buildStage1SystemPrompt(),
-      buildStage1UserPrompt(idea, contentTypes, reelDuration)
+        let masterPlan = parseJsonResponse(stage1.rawText, "STAGE 1");
+        masterPlan = repairMasterScript(masterPlan, idea, reelDuration);
+        validateStage1(masterPlan, needsReel);
+
+        await logApiCost({
+          userId: auth.user.id,
+          provider: `openrouter:${stage1.model}`,
+          endpoint: "/api/generate-plan:stage1",
+          estimatedCostUsd: 0.002,
+          creditsCharged: 0,
+          metadata: { stage: "stage1", needsReel },
+        });
+
+        let finalReelProduction: ReelProduction = createEmptyReelProduction(reelDuration);
+
+        if (needsReel && reelDuration) {
+          const stage2 = await callOpenRouter(
+            apiKey,
+            model,
+            "STAGE 2",
+            buildStage2SystemPrompt(),
+            buildStage2UserPrompt(idea, reelDuration, masterPlan)
+          );
+
+          const stage2Plan = parseJsonResponse(stage2.rawText, "STAGE 2");
+          finalReelProduction = repairReelProduction(stage2Plan, masterPlan, reelDuration);
+          const generationUnits = getGenerationUnits(reelDuration);
+          finalReelProduction.scenes = repairScenes(
+            finalReelProduction.scenes,
+            generationUnits
+          );
+          validateStage2(finalReelProduction, generationUnits);
+
+          await logApiCost({
+            userId: auth.user.id,
+            provider: `openrouter:${stage2.model}`,
+            endpoint: "/api/generate-plan:stage2",
+            estimatedCostUsd: 0.003,
+            creditsCharged: 0,
+            metadata: { stage: "stage2", scenes: generationUnits },
+          });
+        }
+
+        const plan: Record<string, unknown> = {
+          originalRequest: idea,
+          title: asString(masterPlan.title) || "Postoll Creative Plan",
+          concept: asString(masterPlan.concept) || idea,
+          creativeIntent:
+            asString(masterPlan.creativeIntent) ||
+            "Create an engaging professional social-media creative.",
+          caption: asString(masterPlan.caption),
+          hashtags: Array.isArray(masterPlan.hashtags) ? masterPlan.hashtags : [],
+          visualStrategy: masterPlan.visualStrategy || createEmptyVisualStrategy(),
+          textStrategy: masterPlan.textStrategy || createEmptyTextStrategy(),
+          brandingStrategy: masterPlan.brandingStrategy || createEmptyBrandingStrategy(),
+          imageDirection:
+            asString(masterPlan.imageDirection) ||
+            "Create a polished professional social-media visual based directly on the user's idea.",
+          avoid: Array.isArray(masterPlan.avoid) ? masterPlan.avoid : [],
+          reelProduction: finalReelProduction,
+          scenes: createTopLevelScenes(finalReelProduction),
+        };
+
+        if (!needsReel) {
+          plan.reelProduction = createEmptyReelProduction(null);
+          plan.scenes = [];
+        }
+
+        return {
+          success: true,
+          plan,
+          contentTypes,
+          reelDuration,
+          model,
+          pipeline: needsReel ? "2-stage" : "1-stage",
+          stages: needsReel
+            ? {
+                stage1: "master creative plan + real reel script",
+                stage2: "detailed cinematic production scenes",
+              }
+            : {
+                stage1: "master creative plan",
+              },
+        };
+      },
+      { endpoint: "/api/generate-plan", provider: "openrouter" }
     );
 
-    let masterPlan = parseJsonResponse(stage1.rawText, "STAGE 1");
-    masterPlan = repairMasterScript(masterPlan, idea, reelDuration);
-    validateStage1(masterPlan, needsReel);
-
-    await logApiCost({
-      userId: auth.user.id,
-      provider: `openrouter:${stage1.model}`,
-      endpoint: "/api/generate-plan:stage1",
-      estimatedCostUsd: 0.002,
-      creditsCharged: 0,
-      metadata: { stage: "stage1", needsReel },
-    });
-
-    let finalReelProduction: ReelProduction = createEmptyReelProduction(reelDuration);
-
-    if (needsReel && reelDuration) {
-      const stage2 = await callOpenRouter(
-        apiKey,
-        model,
-        "STAGE 2",
-        buildStage2SystemPrompt(),
-        buildStage2UserPrompt(idea, reelDuration, masterPlan)
-      );
-
-      const stage2Plan = parseJsonResponse(stage2.rawText, "STAGE 2");
-      finalReelProduction = repairReelProduction(stage2Plan, masterPlan, reelDuration);
-      const generationUnits = getGenerationUnits(reelDuration);
-      finalReelProduction.scenes = repairScenes(
-        finalReelProduction.scenes,
-        generationUnits
-      );
-      validateStage2(finalReelProduction, generationUnits);
-
-      await logApiCost({
-        userId: auth.user.id,
-        provider: `openrouter:${stage2.model}`,
-        endpoint: "/api/generate-plan:stage2",
-        estimatedCostUsd: 0.003,
-        creditsCharged: 0,
-        metadata: { stage: "stage2", scenes: generationUnits },
-      });
+    if (!execResult.ok) {
+      return execResult.response;
     }
 
-    const plan: Record<string, unknown> = {
-      originalRequest: idea,
-      title: asString(masterPlan.title) || "Postoll Creative Plan",
-      concept: asString(masterPlan.concept) || idea,
-      creativeIntent:
-        asString(masterPlan.creativeIntent) ||
-        "Create an engaging professional social-media creative.",
-      caption: asString(masterPlan.caption),
-      hashtags: Array.isArray(masterPlan.hashtags) ? masterPlan.hashtags : [],
-      visualStrategy: masterPlan.visualStrategy || createEmptyVisualStrategy(),
-      textStrategy: masterPlan.textStrategy || createEmptyTextStrategy(),
-      brandingStrategy: masterPlan.brandingStrategy || createEmptyBrandingStrategy(),
-      imageDirection:
-        asString(masterPlan.imageDirection) ||
-        "Create a polished professional social-media visual based directly on the user's idea.",
-      avoid: Array.isArray(masterPlan.avoid) ? masterPlan.avoid : [],
-      reelProduction: finalReelProduction,
-      scenes: createTopLevelScenes(finalReelProduction),
-    };
-
-    if (!needsReel) {
-      plan.reelProduction = createEmptyReelProduction(null);
-      plan.scenes = [];
-    }
-
-    return NextResponse.json({
-      success: true,
-      plan,
-      contentTypes,
-      reelDuration,
-      model,
-      pipeline: needsReel ? "2-stage" : "1-stage",
-      stages: needsReel
-        ? {
-            stage1: "master creative plan + real reel script",
-            stage2: "detailed cinematic production scenes",
-          }
-        : {
-            stage1: "master creative plan",
-          },
-    });
+    return NextResponse.json(execResult.data);
   } catch (error) {
-    await refundCredits({
-      userId: auth.user.id,
-      amount: creditCost,
-      endpoint: "/api/generate-plan",
-      provider: "openrouter",
-      reason: error instanceof Error ? error.message : "Plan generation failed",
-    });
-
     return jsonErrorResponse("Unable to generate content plan.", 500, error);
   }
 }

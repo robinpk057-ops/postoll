@@ -5,11 +5,10 @@ import { GoogleGenAI } from "@google/genai";
 import { z } from "zod";
 import { requireAuthenticatedUser } from "@/lib/api-guard";
 import {
-  checkAndDeductCredits,
   CREDIT_COSTS,
   estimateGeminiTextCostUsd,
   logApiCost,
-  refundCredits,
+  withCredits,
 } from "@/lib/billing/credits";
 
 type GeneratedPost = {
@@ -151,30 +150,22 @@ export async function POST(request: NextRequest) {
 
   const user = auth.user;
   const creditCost = CREDIT_COSTS.caption;
-  const creditRes = await checkAndDeductCredits({
-    userId: user.id,
-    cost: creditCost,
-    endpoint: "/api/generate-content",
-    provider: "gemini",
-    estimatedCostUsd: 0.003,
-  });
-  if (!creditRes.ok) return creditRes.response;
-
+  const creditRef = `generate-content:${user.id}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
+  const execRes = await withCredits(
+    user.id,
+    creditCost,
+    creditRef,
+    async () => {
   try {
     const rawBody: unknown = await request.json().catch(() => null);
     const parsed = generateContentBodySchema.safeParse(rawBody);
     if (!parsed.success) {
-      await refundCredits({
-        userId: user.id,
-        amount: creditCost,
-        endpoint: "/api/generate-content",
-        provider: "gemini",
-        reason: "Invalid request payload",
-      });
-      return NextResponse.json(
-        { error: "Invalid request payload.", details: parsed.error.flatten() },
-        { status: 400 }
-      );
+      return {
+        success: false as const,
+        earlyStatus: 400 as const,
+        error: "Invalid request payload.",
+        details: parsed.error.flatten(),
+      };
     }
 
     const { contentType, topic, brandName, audience, tone, language } = parsed.data;
@@ -354,22 +345,45 @@ Requirements:
       creditsCharged: 0,
       metadata: { contentType, contentId: savedContent.id },
     });
+      return {
+        success: true as const,
+        contentId: savedContent.id,
+        contentType,
+        content: publicPlan,
+      };
+    } catch (error) {
+      return {
+        success: false as const,
+        error: error instanceof Error ? error.message : "Content generation failed",
+        earlyStatus: 500 as const, internalError: error,
+      };
+    }
+    },
+    { endpoint: "/api/generate-content", provider: "gemini" }
+  );
 
-    return NextResponse.json({
-      success: true,
-      contentId: savedContent.id,
-      contentType,
-      content: publicPlan,
-    });
-  } catch (error) {
-    await refundCredits({
-      userId: user.id,
-      amount: creditCost,
-      endpoint: "/api/generate-content",
-      provider: "gemini",
-      reason: error instanceof Error ? error.message : "Content generation failed",
-    });
-
-    return jsonErrorResponse("Something went wrong while generating content.", 500, error);
+  if (!execRes.ok) {
+    return execRes.response;
   }
+
+  if (!execRes.data.success) {
+    if (execRes.data.earlyStatus === 400) {
+      return NextResponse.json(
+        { error: execRes.data.error, details: execRes.data.details },
+        { status: 400 }
+      );
+    }
+    return jsonErrorResponse(
+      "Something went wrong while generating content.",
+      500,
+      execRes.data.internalError
+    );
+  }
+
+  return NextResponse.json({
+    success: true,
+    contentId: execRes.data.contentId,
+    contentType: execRes.data.contentType,
+    content: execRes.data.content,
+  });
 }
