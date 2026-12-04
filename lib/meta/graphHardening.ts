@@ -141,3 +141,77 @@ export async function refreshMetaTokenDailyIfNeeded(params: {
     return { refreshed: false, needsReauth: true };
   }
 }
+export function validateAllPlatformPublishInput(params: {
+  platform: string;
+  mediaUrl?: string | null;
+  caption?: string | null;
+  accountId?: string | null;
+}): { ok: boolean; errors: string[] } {
+  const base = validatePlatformPublishInput(params);
+  const errors = [...base.errors];
+  const platform = (params.platform || "").trim().toLowerCase();
+
+  if (platform === "linkedin" && (params.caption || "").length > 3000) {
+    errors.push("LinkedIn post text exceeds 3000 characters");
+  }
+  if (platform === "tiktok" && (params.caption || "").length > 2200) {
+    errors.push("TikTok caption exceeds 2200 characters");
+  }
+  if (platform === "youtube" && !(params.caption || "").trim()) {
+    errors.push("YouTube title/description is required");
+  }
+
+  return { ok: errors.length === 0, errors };
+}
+
+export async function getOrCreateAndPersistContainerId(params: {
+  existingContainerId?: string | null;
+  createContainerFn: () => Promise<string>;
+  persistContainerFn: (containerId: string) => Promise<void>;
+}): Promise<string> {
+  if (params.existingContainerId && params.existingContainerId.trim()) {
+    return params.existingContainerId.trim();
+  }
+  const createdId = (await params.createContainerFn()).trim();
+  if (!createdId) {
+    throw new Error("Meta container creation returned empty id");
+  }
+  await params.persistContainerFn(createdId);
+  return createdId;
+}
+
+export async function handleNeedsReauthAccount(params: {
+  supabaseAdmin: {
+    from: (table: string) => any;
+  };
+  userId: string;
+  accountId: string;
+  reason: string;
+  sendEmail?: (toUserId: string, subject: string, body: string) => Promise<void>;
+}): Promise<void> {
+  await params.supabaseAdmin
+    .from("accounts")
+    .update({ connected: false, needs_reauth: true })
+    .eq("id", params.accountId);
+
+  const { data: waRows } = await params.supabaseAdmin
+    .from("workflow_accounts")
+    .select("workflow_id")
+    .eq("account_id", params.accountId);
+
+  const wfIds = Array.from(new Set((waRows ?? []).map((r: { workflow_id: string }) => r.workflow_id).filter(Boolean)));
+  if (wfIds.length > 0) {
+    await params.supabaseAdmin
+      .from("workflow_schedule_slots")
+      .update({ enabled: false })
+      .in("workflow_id", wfIds);
+  }
+
+  if (params.sendEmail) {
+    await params.sendEmail(
+      params.userId,
+      "Action Required: Reconnect your social account",
+      `Your social account (${params.accountId}) requires reconnection (${params.reason}). Affected schedule slots have been paused until reconnected.`
+    ).catch(() => {});
+  }
+}

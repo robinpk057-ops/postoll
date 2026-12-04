@@ -1,6 +1,7 @@
 // Auth type: (b) cron secret via verifyCronSecret
 import { reportProjectIncident } from "@/lib/watchdog/reportIncident";
 import { isCalendarPostDueWithFullDateRollover, isDuplicatePublicationError, partitionTargetOutcomes, selectEvergreenReuseItem, shouldRetryPublishAttempt } from "@/lib/scheduler/reliability";
+import { validateAllPlatformPublishInput } from "@/lib/meta/graphHardening";
 import { NextResponse } from "next/server";
 import {
   createClient as createSupabaseClient,
@@ -382,7 +383,8 @@ async function runIsolatedAccountLoop(params: {
 
   for (let attempt = 1; attempt <= MAX_PUBLISH_ATTEMPTS; attempt++) {
     try {
-      if (!accountId) {
+      const vCheck = validateAllPlatformPublishInput({ platform, accountId, mediaUrl: "https://placeholder.invalid/media" });
+      if (!vCheck.ok && !accountId) {
         throw new Error("Missing explicit accountId for platform " + platform + " on content " + contentId);
         }
         const explicitAccountId = accountId;
