@@ -319,6 +319,8 @@ type TargetOutcome = {
   ok: boolean;
   attempts: number;
   error?: string;
+  platformPostId?: string | null;
+  permalink?: string | null;
 };
 
 async function runWithConcurrencyLimit<T, R>(
@@ -388,26 +390,37 @@ async function runIsolatedAccountLoop(params: {
         throw new Error("Missing explicit accountId for platform " + platform + " on content " + contentId);
         }
         const explicitAccountId = accountId;
-              if (platform === "facebook") {
-        await publishFacebookPost(userId, contentId, explicitAccountId);
-      } else if (platform === "instagram") {
-        await publishInstagramPost(userId, contentId, explicitAccountId);
-      } else if (platform === "youtube") {
-        await publishYouTubeVideo(userId, contentId, workflowId ?? null, explicitAccountId);
-      } else if (platform === "tiktok") {
-        await publishTikTokVideo(userId, contentId, explicitAccountId);
-      } else if (platform === "linkedin") {
-        await publishLinkedInPost(userId, contentId, explicitAccountId);
-      } else {
-        throw new Error(`Unsupported platform: ${platform}`);
-      }
-
-      return {
-        platform,
-        accountId,
-        ok: true,
-        attempts: attempt,
-      };
+let platformPostId: string | null = null;
+let permalink: string | null = null;
+if (platform === "facebook") {
+  const r = await publishFacebookPost(userId, contentId, explicitAccountId);
+  platformPostId = r?.postId ?? null;
+} else if (platform === "instagram") {
+  const r = await publishInstagramPost(userId, contentId, explicitAccountId);
+  platformPostId = r?.publication?.media_id ?? r?.publication?.creation_id ?? null;
+} else if (platform === "youtube") {
+  const r = await publishYouTubeVideo(userId, contentId, workflowId ?? null, explicitAccountId) as { videoId?: string; id?: string; url?: string; permalink?: string } | void;
+  platformPostId = r?.videoId ?? r?.id ?? null;
+  permalink = r?.permalink ?? r?.url ?? null;
+} else if (platform === "tiktok") {
+  const r = await publishTikTokVideo(userId, contentId, explicitAccountId) as { publishId?: string; id?: string; shareUrl?: string; permalink?: string } | void;
+  platformPostId = r?.publishId ?? r?.id ?? null;
+  permalink = r?.permalink ?? r?.shareUrl ?? null;
+} else if (platform === "linkedin") {
+  const r = await publishLinkedInPost(userId, contentId, explicitAccountId) as { postId?: string; id?: string; permalink?: string } | void;
+  platformPostId = r?.postId ?? r?.id ?? null;
+  permalink = r?.permalink ?? null;
+} else {
+  throw new Error(`Unsupported platform: ${platform}`);
+}
+return {
+  platform,
+  accountId,
+  ok: true,
+  attempts: attempt,
+  platformPostId,
+  permalink,
+};
     } catch (err) {
       lastError = getErrorMessage(err);
       await flagAccountReconnectNeeded(
@@ -1118,6 +1131,8 @@ async function handleScheduler(request: Request) {
               supabaseAdmin,
               userId,
               contentId: claimedContent.id,
+                  platformPostId: outcome.platformPostId ?? null,
+                  permalink: outcome.permalink ?? null,
               workflowId,
               targets,
             });
@@ -1144,6 +1159,8 @@ async function handleScheduler(request: Request) {
                   accountId: outcome.accountId,
                   platform: outcome.platform,
                   contentId: claimedContent.id,
+                  platformPostId: outcome.platformPostId ?? null,
+                  permalink: outcome.permalink ?? null,
                   metadata: {
                     source: "workflow_slot",
                     workflowId,
