@@ -539,6 +539,22 @@ async function handleScheduler(request: Request) {
 
   await recoverStuckPublishingContent(supabaseAdmin);
   const now = new Date();
+  await supabaseAdmin
+    .from("watchdog_incidents")
+    .upsert(
+      {
+        fingerprint: "scheduler:heartbeat",
+        source: "scheduler",
+        severity: "info",
+        category: "publishing",
+        title: "Scheduler Heartbeat",
+        summary: `Scheduler executed at ${now.toISOString()}`,
+        recommended_action: "None",
+        status: "resolved",
+        last_seen_at: now.toISOString(),
+      },
+      { onConflict: "fingerprint" }
+    );
 
   const dueSlots: DueSlot[] = [];
   let slotResults: Array<{
