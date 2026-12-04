@@ -1,33 +1,69 @@
+// Auth type: (a) user session via requireAuthenticatedUser
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@/lib/supabase/server";
+import { z } from "zod";
+import { requireAuthenticatedUser } from "@/lib/api-guard";
+import { checkAndDeductCredits, refundCredits } from "@/lib/billing/credits";
 import {
   publishFacebookPost,
   PublishFacebookError,
 } from "@/lib/facebook/publishPost";
 
+const publishFacebookSchema = z
+  .object({
+    contentId: z.string().trim().min(1).max(128),
+  })
+  .strict();
+
+const PUBLISH_CREDITS_COST = 1;
+
 export async function POST(req: NextRequest) {
+  const auth = await requireAuthenticatedUser(req, {
+    routeName: "publish-facebook",
+    maxRequests: 30,
+    windowMs: 60_000,
+  });
+  if (!auth.ok) return auth.response;
+
+  const { user, supabase } = auth;
+  const rawBody: unknown = await req.json().catch(() => null);
+  const parsed = publishFacebookSchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: "contentId is required" },
+      { status: 400 }
+    );
+  }
+
+  const { contentId } = parsed.data;
+
+  const { data: ownedContent, error: contentErr } = await supabase
+    .from("content")
+    .select("id, user_id")
+    .eq("id", contentId)
+    .eq("user_id", user.id)
+    .maybeSingle();
+
+  if (contentErr) {
+    console.error("Facebook publish ownership lookup error:", contentErr);
+    return NextResponse.json({ error: "Failed to verify content." }, { status: 500 });
+  }
+
+  if (!ownedContent) {
+    return NextResponse.json({ error: "Content not found." }, { status: 404 });
+  }
+
+  const creditRes = await checkAndDeductCredits({
+    userId: user.id,
+    cost: PUBLISH_CREDITS_COST,
+    endpoint: "/api/publish/facebook",
+    provider: "facebook_graph",
+  });
+  if (!creditRes.ok) return creditRes.response;
+
   try {
-    const supabase = await createClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
-    const { contentId } = await req.json();
-
-    if (!contentId) {
-      return NextResponse.json(
-        { error: "contentId is required" },
-        { status: 400 }
-      );
-    }
-
     const result = await publishFacebookPost(user.id, contentId);
 
-    await supabase
+    const { error: updateErr } = await supabase
       .from("content")
       .update({
         status: "published",
@@ -37,14 +73,28 @@ export async function POST(req: NextRequest) {
       .eq("id", contentId)
       .eq("user_id", user.id);
 
+    if (updateErr) {
+      throw new Error(updateErr.message);
+    }
+
     return NextResponse.json(result);
   } catch (err) {
     console.error("Facebook publish route error:", err);
-    const message =
-      err instanceof PublishFacebookError || err instanceof Error
-        ? err.message
-        : "Publish failed";
-    const status = err instanceof PublishFacebookError ? err.status : 500;
-    return NextResponse.json({ error: message }, { status });
+    try {
+      await refundCredits({
+        userId: user.id,
+        amount: PUBLISH_CREDITS_COST,
+        endpoint: "/api/publish/facebook",
+        provider: "facebook_graph",
+        reason: "Facebook publish failed",
+      });
+    } catch (refundErr) {
+      console.error("Facebook publish refund error:", refundErr);
+    }
+
+    if (err instanceof PublishFacebookError) {
+      return NextResponse.json({ error: err.message }, { status: err.status });
+    }
+    return NextResponse.json({ error: "Publish failed." }, { status: 500 });
   }
 }

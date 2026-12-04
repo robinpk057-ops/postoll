@@ -1,4 +1,8 @@
+// Auth type: (a) user session via requireAuthenticatedUser
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import { requireAuthenticatedUser } from "@/lib/api-guard";
+import { checkAndDeductCredits, refundCredits } from "@/lib/billing/credits";
 
 type JsonObject = Record<string, unknown>;
 type SupportedAspectRatio = "1:1" | "9:16" | "16:9" | "4:5";
@@ -118,14 +122,36 @@ type GenerateReelRequest = {
   voiceAndDialogueEnabled?: boolean;
 };
 
+const generateReelSchema = z.object({
+  plan: z.object({
+    originalRequest: z.string().max(4000).optional(),
+    title: z.string().max(500).optional(),
+    concept: z.string().max(4000).optional(),
+    creativeIntent: z.string().max(4000).optional(),
+    visualStrategy: z.record(z.string(), z.unknown()).optional(),
+    reelProduction: z.record(z.string(), z.unknown()).optional(),
+    scenes: z.array(z.record(z.string(), z.unknown())).optional(),
+  }),
+  scene: z.object({
+    scene: z.number().int().min(1).max(100),
+    description: z.string().max(4000).optional(),
+    duration: z.string().max(64).optional(),
+  }),
+  reelDuration: z.enum(["15", "30"]).optional(),
+  aspectRatio: z.enum(["1:1", "9:16", "16:9", "4:5"]).optional(),
+  hasReferenceImage: z.boolean().optional(),
+  referenceImageUrl: z.string().max(2048).nullable().optional(),
+  previousFrameUrl: z.string().max(2048).nullable().optional(),
+  voiceAndDialogueEnabled: z.boolean().optional(),
+});
+
 const DEFAULT_VIDEO_MODEL = "bytedance/seedance-2.0-mini";
+const REEL_CREDITS_COST = 2;
 
 function getOpenRouterApiKey(): string {
   const apiKey = process.env.OPENROUTER_API_KEY;
   if (!apiKey) {
-    throw new Error(
-      "OPENROUTER_API_KEY is not configured. Add it to .env.local."
-    );
+    throw new Error("Video generation service is not configured.");
   }
   return apiKey;
 }
@@ -134,7 +160,7 @@ function sanitizePromptText(input: string): string {
   return input
     .replace(/\b(pixar|disney|dreamworks|ghibli|illumination|nickelodeon|cartoon network|sora|marvel|dc comics)\b/gi, "stylized")
     .replace(/\b(teenage mutant ninja turtles?|ninja turtles?|tmnt|michelangelo|leonardo|donatello|raphael)\b/gi, "original stylized cartoon turtle")
-    .replace(/\b(super mario|mario|luigi|sonic|pikachu|pokemon|pokémon|spider-?man|batman|superman|mickey mouse|spongebob|minion|minions)\b/gi, "original stylized cartoon character")
+    .replace(/\b(super mario|mario|luigi|sonic|pikachu|pokemon|pokÃƒÂ©mon|spider-?man|batman|superman|mickey mouse|spongebob|minion|minions)\b/gi, "original stylized cartoon character")
     .trim();
 }
 
@@ -341,15 +367,7 @@ async function createVideoJob(params: {
   }
 
   if (!response.ok) {
-    const errorObject =
-      typeof data.error === "object" && data.error !== null
-        ? (data.error as Record<string, unknown>)
-        : null;
-    const message =
-      typeof errorObject?.message === "string"
-        ? errorObject.message
-        : `OpenRouter video request failed with HTTP ${response.status}.`;
-    throw new Error(message);
+    throw new Error(`OpenRouter video request failed with HTTP ${response.status}.`);
   }
 
   const jobId =
@@ -361,7 +379,7 @@ async function createVideoJob(params: {
 
   if (!jobId) {
     throw new Error(
-      "OpenRouter accepted the request but did not return a video job ID."
+      "Video provider accepted the request but did not return a video job ID."
     );
   }
 
@@ -392,13 +410,13 @@ async function waitForVideoJob(
       data = JSON.parse(rawText) as JsonObject;
     } catch {
       throw new Error(
-        `OpenRouter returned invalid JSON while checking video job. HTTP ${response.status}`
+        `Video provider returned invalid JSON while checking job status. HTTP ${response.status}`
       );
     }
 
     if (!response.ok) {
       throw new Error(
-        `OpenRouter video status request failed with HTTP ${response.status}.`
+        `Video status request failed with HTTP ${response.status}.`
       );
     }
 
@@ -435,7 +453,7 @@ async function waitForVideoJob(
           ? data.detail
           : typeof data.message === "string" && data.message.trim()
           ? data.message
-          : `OpenRouter video generation failed (${JSON.stringify(data).slice(0, 220)}).`;
+          : "Video generation failed.";
       throw new Error(message);
     }
 
@@ -489,8 +507,6 @@ function extractVideoUrl(result: JsonObject): string | null {
 }
 
 export async function POST(request: NextRequest) {
-  const { requireAuthenticatedUser } = await import("@/lib/api-guard");
-  const { checkAndDeductCredits } = await import("@/lib/billing/credits");
   const auth = await requireAuthenticatedUser(request, {
     routeName: "generate-reel",
     maxRequests: 20,
@@ -498,31 +514,26 @@ export async function POST(request: NextRequest) {
   });
   if (!auth.ok) return auth.response;
 
+  const rawBody: unknown = await request.json().catch(() => null);
+  const parsedBody = generateReelSchema.safeParse(rawBody);
+  if (!parsedBody.success) {
+    return NextResponse.json(
+      { success: false, error: "A valid creative plan and reel scene are required." },
+      { status: 400 }
+    );
+  }
+
+  const body = parsedBody.data as GenerateReelRequest;
+
   const creditRes = await checkAndDeductCredits({
     userId: auth.user.id,
-    cost: 2,
+    cost: REEL_CREDITS_COST,
     endpoint: "/api/generate-reel",
     provider: "openrouter_video",
   });
   if (!creditRes.ok) return creditRes.response;
 
   try {
-    const body = (await request.json()) as GenerateReelRequest;
-
-    if (!body.plan) {
-      return NextResponse.json(
-        { success: false, error: "A creative plan is required." },
-        { status: 400 }
-      );
-    }
-
-    if (!body.scene) {
-      return NextResponse.json(
-        { success: false, error: "A reel scene is required." },
-        { status: 400 }
-      );
-    }
-
     const reelDuration: "15" | "30" =
       body.reelDuration === "30" ? "30" : "15";
     const aspectRatio: SupportedAspectRatio =
@@ -530,15 +541,9 @@ export async function POST(request: NextRequest) {
         ? body.aspectRatio
         : "9:16";
 
-    const sceneNumber = Number(body.scene.scene);
-    if (!Number.isFinite(sceneNumber)) {
-      return NextResponse.json(
-        { success: false, error: "Invalid reel scene number." },
-        { status: 400 }
-      );
-    }
-
-    const detailedScene = findDetailedScene(body.plan, body.scene);
+    const requestedScene: SimplifiedScene = body.scene;
+    const sceneNumber = Number(requestedScene.scene);
+    const detailedScene = findDetailedScene(body.plan, requestedScene);
     const previousScene = findPreviousScene(body.plan, sceneNumber);
 
     const voiceEnabled =
@@ -620,7 +625,7 @@ export async function POST(request: NextRequest) {
 
     if (!videoUrl) {
       throw new Error(
-        "Video generation completed, but OpenRouter did not return a playable video URL."
+        "Video generation completed, but no playable video URL was returned."
       );
     }
 
@@ -637,32 +642,27 @@ export async function POST(request: NextRequest) {
         url: videoUrl,
         available: true,
       },
-      message: "Reel scene generated successfully with OpenRouter Video.",
+      message: "Reel scene generated successfully.",
     });
   } catch (error) {
     console.error("[Postoll] Generate reel error:", error);
     try {
-      const { refundCredits } = await import("@/lib/billing/credits");
       await refundCredits({
         userId: auth.user.id,
-        amount: 2,
+        amount: REEL_CREDITS_COST,
         endpoint: "/api/generate-reel",
         provider: "openrouter_video",
-        reason: error instanceof Error ? error.message : "Video generation failed",
+        reason: "Video generation failed",
       });
-    } catch {
-      // Ignore refund helper failure
+    } catch (refundErr) {
+      console.error("[Postoll] Reel refund error:", refundErr);
     }
     return NextResponse.json(
       {
         success: false,
-        error:
-          error instanceof Error
-            ? error.message
-            : "Unable to generate reel scene.",
+        error: "Unable to generate reel scene.",
       },
       { status: 500 }
     );
   }
 }
-

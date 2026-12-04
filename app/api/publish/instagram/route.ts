@@ -1,75 +1,83 @@
-import { NextResponse } from "next/server";
-import { createClient } from "@/lib/supabase/server";
+// Auth type: (a) user session via requireAuthenticatedUser
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import { requireAuthenticatedUser } from "@/lib/api-guard";
+import { checkAndDeductCredits, refundCredits } from "@/lib/billing/credits";
 import {
   publishInstagramPost,
   PublishPostError,
 } from "@/lib/instagram/publishPost";
 
-/*
- * Polling for the Instagram media container to finish processing
- * can take up to ~24s (8 attempts x 3s). Vercel's default
- * Serverless Function timeout on Hobby is 10s, so this must be
- * raised explicitly or the function gets killed mid-poll.
- */
 export const maxDuration = 30;
 
-type PublishRequest = {
-  contentId?: string;
-};
+const publishInstagramSchema = z
+  .object({
+    contentId: z.string().trim().min(1).max(128),
+  })
+  .strict();
 
-export async function POST(request: Request) {
+const PUBLISH_CREDITS_COST = 1;
+
+export async function POST(request: NextRequest) {
+  const auth = await requireAuthenticatedUser(request, {
+    routeName: "publish-instagram",
+    maxRequests: 30,
+    windowMs: 60_000,
+  });
+  if (!auth.ok) return auth.response;
+
+  const { user, supabase } = auth;
+  const rawBody: unknown = await request.json().catch(() => null);
+  const parsed = publishInstagramSchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: "contentId is required." },
+      { status: 400 }
+    );
+  }
+
+  const { contentId } = parsed.data;
+
+  const { data: ownedContent, error: contentErr } = await supabase
+    .from("content")
+    .select("id, user_id")
+    .eq("id", contentId)
+    .eq("user_id", user.id)
+    .maybeSingle();
+
+  if (contentErr) {
+    console.error("Instagram publish ownership lookup error:", contentErr);
+    return NextResponse.json({ error: "Failed to verify content." }, { status: 500 });
+  }
+
+  if (!ownedContent) {
+    return NextResponse.json({ error: "Content not found." }, { status: 404 });
+  }
+
+  const creditRes = await checkAndDeductCredits({
+    userId: user.id,
+    cost: PUBLISH_CREDITS_COST,
+    endpoint: "/api/publish/instagram",
+    provider: "instagram_graph",
+  });
+  if (!creditRes.ok) return creditRes.response;
+
   try {
-    /*
-     * ============================================================
-     * AUTHENTICATION
-     * ============================================================
-     */
-
-    const supabase = await createClient();
-
-    const {
-      data: { user },
-      error: userError,
-    } = await supabase.auth.getUser();
-
-    if (userError || !user) {
-      return NextResponse.json(
-        { error: "Please log in to Postoll first." },
-        { status: 401 }
-      );
-    }
-
-    /*
-     * ============================================================
-     * REQUEST
-     * ============================================================
-     */
-
-    const body = (await request.json()) as PublishRequest;
-
-    const contentId = body.contentId?.trim();
-
-    if (!contentId) {
-      return NextResponse.json(
-        { error: "contentId is required." },
-        { status: 400 }
-      );
-    }
-
-    /*
-     * ============================================================
-     * PUBLISH
-     * ============================================================
-     *
-     * All of the actual Instagram publishing logic now lives in
-     * lib/instagram/publishPost.ts, shared with the scheduler.
-     */
-
     const result = await publishInstagramPost(user.id, contentId);
-
     return NextResponse.json(result);
   } catch (error) {
     console.error("Instagram publish API error:", error);
+    try {
+      await refundCredits({
+        userId: user.id,
+        amount: PUBLISH_CREDITS_COST,
+        endpoint: "/api/publish/instagram",
+        provider: "instagram_graph",
+        reason: "Instagram publish failed",
+      });
+    } catch (refundErr) {
+      console.error("Instagram publish refund error:", refundErr);
+    }
 
     if (error instanceof PublishPostError) {
       return NextResponse.json(
@@ -79,12 +87,7 @@ export async function POST(request: Request) {
     }
 
     return NextResponse.json(
-      {
-        error:
-          error instanceof Error
-            ? error.message
-            : "Unable to publish to Instagram.",
-      },
+      { error: "Unable to publish to Instagram." },
       { status: 500 }
     );
   }
