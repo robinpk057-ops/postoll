@@ -428,3 +428,27 @@ export function isCalendarPostDueWithFullDateRollover(params: {
 
   return false;
 }
+export function isNonBase64MediaUrl(url: string | null | undefined): url is string {
+  if (typeof url !== "string") return false;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  if (/^data:/i.test(trimmed) || /^base64,/i.test(trimmed) || trimmed.includes(";base64,")) {
+    return false;
+  }
+  return /^https?:\/\//i.test(trimmed);
+}
+
+export async function verifyStoredObjectExists(params: {
+  listObjects: (prefix: string) => Promise<{
+    data: Array<{ name: string }> | null;
+    error: unknown;
+  }>;
+  folderPrefix: string;
+  objectName: string;
+}): Promise<boolean> {
+  const res = await params.listObjects(params.folderPrefix);
+  if (res.error || !Array.isArray(res.data)) {
+    return false;
+  }
+  return res.data.some((item) => item.name === params.objectName);
+}

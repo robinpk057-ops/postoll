@@ -297,3 +297,34 @@ describe("Step 3.6 full-date rollover, IANA->UTC slot computation, and DST zones
     expect(Number.isNaN(lhwUtc.getTime())).toBe(false);
   });
 });
+import {
+  isNonBase64MediaUrl,
+  verifyStoredObjectExists,
+} from "../lib/scheduler/reliability";
+
+describe("Step 3.7 storage verification and no base64 media URLs", () => {
+  it("rejects base64 / data URLs and verifies object existence via storage list check", async () => {
+    expect(isNonBase64MediaUrl("data:image/png;base64,iVBORw0KGgo=")).toBe(false);
+    expect(isNonBase64MediaUrl("https://example.com/media/job-1.jpg")).toBe(true);
+
+    const exists = await verifyStoredObjectExists({
+      folderPrefix: "auto/u-1",
+      objectName: "job-1.jpg",
+      listObjects: async () => ({
+        data: [{ name: "job-1.jpg" }],
+        error: null,
+      }),
+    });
+    expect(exists).toBe(true);
+
+    const missing = await verifyStoredObjectExists({
+      folderPrefix: "auto/u-1",
+      objectName: "job-2.jpg",
+      listObjects: async () => ({
+        data: [{ name: "job-1.jpg" }],
+        error: null,
+      }),
+    });
+    expect(missing).toBe(false);
+  });
+});

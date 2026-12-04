@@ -451,10 +451,22 @@ async function generateLowBudgetCoverImage(params: {
         upsert: true,
       });
     if (!upErr) {
+      const folderPrefix = `auto/${params.userId}`;
+      const objectName = `${params.jobId}.jpg`;
+      const verified = await verifyStoredObjectExists({
+        folderPrefix,
+        objectName,
+        listObjects: async (prefix) => {
+          const { data, error } = await params.supabase.storage
+            .from(bucket)
+            .list(prefix, { limit: 20, search: objectName });
+          return { data, error };
+        },
+      });
       const { data: pub } = params.supabase.storage
         .from(bucket)
         .getPublicUrl(filePath);
-      if (pub?.publicUrl) {
+      if (verified && isNonBase64MediaUrl(pub?.publicUrl)) {
         await logApiCost({
           userId: params.userId,
           provider: providerUsed,
