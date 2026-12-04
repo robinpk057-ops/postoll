@@ -344,8 +344,7 @@ export default function CalendarPage() {
         const validPrev = prev.filter((id) =>
           filtered.some((a) => a.id === id)
         );
-        if (validPrev.length > 0) return validPrev;
-        return filtered.length > 0 ? [filtered[0].id] : [];
+        return validPrev;
       });
     } catch (e) {
       setError(e instanceof Error ? e.message : "Load failed");
@@ -374,10 +373,7 @@ export default function CalendarPage() {
     } else {
       setTime("09:00");
     }
-    if (accounts.length > 0 && selectedAccountIds.length === 0) {
-      setSelectedAccountIds([accounts[0].id]);
-    }
-    setModalDate(dateKey);
+        setModalDate(dateKey);
   }
 
   function openRescheduleModal(post: CalendarPost) {
@@ -1591,3 +1587,4 @@ export default function CalendarPage() {
     </AppShell>
   );
 }
+

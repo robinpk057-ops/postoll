@@ -1,4 +1,4 @@
-// Auth type: (a) user session via supabase.auth.getUser
+﻿// Auth type: (a) user session via supabase.auth.getUser
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
@@ -238,28 +238,11 @@ export async function POST(req: NextRequest) {
       resolvedPlatform = accPlatform || resolvedPlatform || "instagram";
       resolvedAccountName = selectedAcc.account_name ?? null;
     } else {
-      const { data: fallbackAcc } = await supabase
-        .from("accounts")
-        .select("id, platform, account_name, connected")
-        .eq("user_id", user.id)
-        .eq("connected", true);
-
-      const eligible = (fallbackAcc || []).find(
-        (a) => !BLOCKED_PLATFORMS.has((a.platform || "").toLowerCase())
+      return NextResponse.json(
+        { error: "Explicit account_id is required to schedule a calendar post." },
+        { status: 400 }
       );
-
-      if (!eligible) {
-        return NextResponse.json(
-          { error: "Connect an eligible social account first." },
-          { status: 400 }
-        );
-      }
-
-      resolvedAccountId = eligible.id;
-      resolvedPlatform = (eligible.platform || "instagram").toLowerCase();
-      resolvedAccountName = eligible.account_name ?? null;
     }
-
     const effectiveTz = timezone || "UTC";
     const normalizedRequestedTime = normalizeTimeStr(scheduled_time);
     const nowInTz = getNowInTimeZone(effectiveTz);
