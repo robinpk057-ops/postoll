@@ -1472,12 +1472,81 @@ async function flagAccountReconnectNeeded(
 }
 
 async function recoverStuckPublishingContent(supabaseAdmin: SupabaseClient) {
-  const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000).toISOString();
-  await supabaseAdmin
+  const tenMinutesAgo = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+  const { data: stuckContent } = await supabaseAdmin
     .from("content")
-    .update({ status: "queued" })
+    .select("id, user_id, platform, updated_at")
     .eq("status", "publishing")
-    .lt("updated_at", fiveMinutesAgo);
+    .lt("updated_at", tenMinutesAgo)
+    .limit(50);
+
+  for (const item of stuckContent ?? []) {
+    const { data: pubs } = await supabaseAdmin
+      .from("publications")
+      .select("id, external_post_id")
+      .eq("content_id", item.id)
+      .limit(1);
+    const hasPub = Boolean(pubs && pubs.length > 0);
+    if (hasPub) {
+      await supabaseAdmin
+        .from("content")
+        .update({ status: "published", published_at: new Date().toISOString() })
+        .eq("id", item.id);
+    } else {
+      await supabaseAdmin
+        .from("content")
+        .update({ status: "needs_review" })
+        .eq("id", item.id);
+      await reportProjectIncident({
+        fingerprint: `stale-publishing-content:${item.id}`,
+        source: "watchdog_probe",
+        severity: "critical",
+        category: "publishing",
+        title: "Stale Publishing Content Marked Needs Review",
+        summary: `Content ${item.id} remained in publishing for >10 minutes with no publication record.`,
+        recommendedAction: "Verify platform post status manually before re-publishing.",
+        affectedRouteOrFeature: "/api/cron/scheduler",
+        affectedUserId: item.user_id ?? null,
+      }).catch(() => {});
+    }
+  }
+
+  const { data: stuckCal } = await supabaseAdmin
+    .from("calendar_posts")
+    .select("id, user_id, platform, updated_at")
+    .eq("status", "publishing")
+    .lt("updated_at", tenMinutesAgo)
+    .limit(50);
+
+  for (const cal of stuckCal ?? []) {
+    const { data: pubs } = await supabaseAdmin
+      .from("publications")
+      .select("id")
+      .eq("calendar_post_id", cal.id)
+      .limit(1);
+    if (pubs && pubs.length > 0) {
+      await supabaseAdmin
+        .from("calendar_posts")
+        .update({ status: "published", published_at: new Date().toISOString() })
+        .eq("id", cal.id);
+    } else {
+      await supabaseAdmin
+        .from("calendar_posts")
+        .update({ status: "needs_review", error_message: "Stale publishing lock >10m without publication record" })
+        .eq("id", cal.id);
+      await reportProjectIncident({
+        fingerprint: `stale-publishing-calendar:${cal.id}`,
+        source: "watchdog_probe",
+        severity: "critical",
+        category: "publishing",
+        title: "Stale Calendar Post Marked Needs Review",
+        summary: `Calendar post ${cal.id} remained in publishing for >10 minutes with no publication record.`,
+        recommendedAction: "Verify platform post status manually before retrying.",
+        affectedRouteOrFeature: "/api/cron/scheduler",
+        affectedUserId: cal.user_id ?? null,
+      }).catch(() => {});
+    }
+  }
 }
 
 async function recordPublication(params: {
