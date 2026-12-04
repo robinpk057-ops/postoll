@@ -1,3 +1,7 @@
+const targetUrl = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || "";
+if (process.env.ALLOW_PROD_DB_TESTS !== "1" && targetUrl && !/localhost|127\.0\.0\.1/.test(targetUrl)) {
+  throw new Error("Refusing to run scheduler-phase3 test against non-local URL: " + targetUrl);
+}
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createClient } from "@supabase/supabase-js";

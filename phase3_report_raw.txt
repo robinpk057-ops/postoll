@@ -1,0 +1,2508 @@
+==================== 1. MIGRATIONS ====================
+--- FILE: 20261204000010_create_publications_table.sql ---
+create table if not exists public.publications (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null,
+  account_id uuid not null references public.accounts(id) on delete restrict,
+  platform text not null,
+  content_id uuid,
+  calendar_post_id uuid references public.calendar_posts(id) on delete set null,
+  schedule_run_id uuid references public.workflow_schedule_runs(id) on delete set null,
+  external_post_id text,
+  status text not null default 'published',
+  published_at timestamp with time zone not null default now(),
+  metadata jsonb not null default '{}'::jsonb,
+  created_at timestamp with time zone not null default now()
+);
+
+create index if not exists idx_publications_user_created
+  on public.publications (user_id, created_at desc);
+
+create index if not exists idx_publications_account_published
+  on public.publications (account_id, published_at desc);
+
+create unique index if not exists uq_publications_run_account_platform
+  on public.publications (schedule_run_id, account_id, platform)
+  where schedule_run_id is not null;
+
+create unique index if not exists uq_publications_calendar_account_platform
+  on public.publications (calendar_post_id, account_id, platform)
+  where calendar_post_id is not null;
+
+alter table public.publications enable row level security;
+
+drop policy if exists publications_select_own on public.publications;
+create policy publications_select_own
+  on public.publications
+  for select
+  to authenticated
+  using (user_id = auth.uid());
+--- FILE: 20261204000011_publications_nullable_account_permalink_unique.sql ---
+alter table public.publications
+  add column if not exists permalink text;
+
+alter table public.publications
+  alter column account_id drop not null;
+
+do $$
+declare
+  fk_name text;
+begin
+  select tc.constraint_name into fk_name
+  from information_schema.table_constraints tc
+  join information_schema.key_column_usage kcu
+    on tc.constraint_name = kcu.constraint_name
+   and tc.table_schema = kcu.table_schema
+  where tc.table_schema = 'public'
+    and tc.table_name = 'publications'
+    and tc.constraint_type = 'FOREIGN KEY'
+    and kcu.column_name = 'account_id'
+  limit 1;
+
+  if fk_name is not null then
+    execute format('alter table public.publications drop constraint %I', fk_name);
+  end if;
+end $$;
+
+alter table public.publications
+  add constraint publications_account_id_fkey
+  foreign key (account_id) references public.accounts(id) on delete set null;
+
+create unique index if not exists uq_publications_platform_external_post_id
+  on public.publications (platform, external_post_id)
+  where external_post_id is not null;
+==================== 2. GIT LOG & DIFF STAT ====================
+0c4765f feat(phase3-3.10): enforce bounded retry discipline and idempotent publication inserts
+d09d0c2 feat(phase3-3.9): wire skip-locked run claiming and isolate per-account publish outcomes
+a5243b9 feat(phase3-3.8): reconcile already-published stale locks and mark unposted expired locks needs_review
+c3a21bb fix(phase3-3.7): import verifyStoredObjectExists and isNonBase64MediaUrl in run-daily
+8e86cb6 feat(phase3-3.7): verify stored media assets, reject base64, and preserve dedupe/refund/angle ordering
+110bca0 fix(phase3-3.6): wire isCalendarPostDueWithFullDateRollover and ScheduleRunInsert fields
+eeacec8 feat(phase3-3.6): fix insertRun fields, full-date calendar rollover, and DST slot calculations
+d164966 fix(phase3-3.5): replace literal newline escape in scheduler published filter
+b5a84d9 feat(phase3-3.5): enforce ready/approved publishing gate, missed run + evergreen opt-in, and fast-track retry
+4df8690 feat(phase3-3.4): enforce plan status 5-day grace, workflow guard, and upfront video credits
+257db33 chore(phase3): add vitest reliability helpers, migrations 000009-000011, and ci workflow
+77fd3f3 test(scheduler): add phase 3 scheduler and publication reliability tests
+cc7906e fix(scheduler): harden recordPublication retry/needs_review and remove pre-check run lookup
+fbca8da feat(publications): add publications migration and record succeeded account publishes
+fb2bacb feat(scheduler): enforce explicit account failure reasons, notifications, and retry state fields
+66a357a chore(lint): clean up lint issues in phase 3 touched files
+3550b81 feat(ui-calendar): enforce explicit account selection without silent fallbacks
+62d0ebd feat(publishers): require explicit accountId with no silent fallbacks
+2728292 chore(accounts): remove social_accounts write from account-guard
+5a15ff1 feat(billing): standardize AI routes on withCredits
+5340729 chore(db): lock down credit RPC execution to service_role
+69b9588 chore(security): migrate remaining URL fetches, sanitize errors, and add profiles guard
+834dd69 chore(security): add route auth declarations for audit check
+708841e chore(security): harden headers, SSRF fetch, daily/stitch jobs, and CI
+---
+ .github/workflows/ci.yml                           |    23 +
+ .gitignore                                         |     2 +
+ app/api/accounts/route.ts                          |     5 +-
+ app/api/ai-director/run-daily/route.ts             |   126 +-
+ app/api/ai-director/stitch-publish/route.ts        |   181 +-
+ app/api/ai-director/storyboard/route.ts            |   199 +-
+ app/api/ai/caption/route.ts                        |   202 +-
+ app/api/analytics/sync/route.ts                    |     3 +-
+ app/api/calendar/posts/route.ts                    |    27 +-
+ app/api/cron/pre-generate/route.ts                 |    84 +-
+ app/api/cron/scheduler/route.ts                    |   351 +-
+ app/api/cron/watchdog/route.ts                     |    76 +
+ app/api/generate-content/route.ts                  |    99 +-
+ app/api/generate-image/route.ts                    |   385 +-
+ app/api/generate-plan/route.ts                     |   262 +-
+ app/api/generate-reel/route.ts                     |    80 +-
+ app/api/incidents/report/route.ts                  |     8 +-
+ app/api/publish/facebook/route.ts                  |    15 +-
+ app/api/publish/instagram/route.ts                 |    15 +-
+ app/api/save-content/route.ts                      |    24 +-
+ app/api/test-gemini-image/route.ts                 |   103 -
+ app/api/test-reel/route.ts                         |   169 -
+ app/api/workflows/generate-script/route.ts         |   188 +-
+ app/automatic-posting/page.tsx                     |     9 +-
+ app/calendar/page.tsx                              |     9 +-
+ generate-image-code.txt                            |   Bin 59566 -> 0 bytes
+ lib/account-guard.ts                               |    14 -
+ lib/ai-director/hybrid-media.ts                    |   210 +-
+ lib/ai-director/production-manager.ts              |    11 +-
+ lib/billing/credits.ts                             |   273 +-
+ lib/billing/ledger.ts                              |    34 +-
+ lib/facebook/publishPost.ts                        |   128 +-
+ lib/instagram/publishPost.ts                       |   123 +-
+ lib/linkedin/publishPost.ts                        |    96 +-
+ lib/scheduler/reliability.ts                       |   556 +
+ lib/security.ts                                    |    14 +-
+ lib/security/errorResponse.ts                      |    21 +
+ lib/security/safeFetch.ts                          |   237 +
+ lib/tiktok/publishPost.ts                          |    40 +-
+ lib/youtube/publishPost.ts                         |    15 +-
+ next.config.ts                                     |    44 +-
+ package-lock.json                                  | 17159 +++++-----
+ package.json                                       |    74 +-
+ repomix-output.xml                                 | 32374 -------------------
+ scripts/audit-routes.ts                            |     8 +-
+ .../20261204000007_private_storage_buckets.sql     |    41 +
+ supabase/migrations/0000_baseline.sql              |   762 +
+ .../20261204000002_profiles_protect_columns.sql    |    72 +
+ .../migrations/20261204000003_lock_credit_rpcs.sql |   178 +
+ .../20261204000004_credits_atomic_idempotent.sql   |   277 +
+ supabase/migrations/20261204000005_rls_cleanup.sql |    80 +
+ ...20261204000006_generation_costs_and_indexes.sql |    82 +
+ ...0261204000008_rename_approved_legacy_tables.sql |    51 +
+ ...09_scheduler_atomic_runs_and_failure_reason.sql |    47 +
+ .../20261204000010_create_publications_table.sql   |    37 +
+ ...lications_nullable_account_permalink_unique.sql |    33 +
+ tests/scheduler-phase3.test.mjs                    |    64 +
+ tests/scheduler-reliability.test.ts                |   434 +
+ vitest.config.ts                                   |     8 +
+ 59 files changed, 14392 insertions(+), 41850 deletions(-)
+==================== 3. FILE: app\api\cron\scheduler\route.ts ====================
+// Auth type: (b) cron secret via verifyCronSecret
+import { reportProjectIncident } from "@/lib/watchdog/reportIncident";
+import { isCalendarPostDueWithFullDateRollover, isDuplicatePublicationError, partitionTargetOutcomes, selectEvergreenReuseItem, shouldRetryPublishAttempt } from "@/lib/scheduler/reliability";
+import { NextResponse } from "next/server";
+import {
+  createClient as createSupabaseClient,
+  SupabaseClient,
+} from "@supabase/supabase-js";
+import { getPlanConfig } from "@/lib/plans";
+
+import {
+  publishInstagramPost,
+  PublishPostError,
+} from "@/lib/instagram/publishPost";
+
+import {
+  publishFacebookPost,
+  PublishFacebookError,
+} from "@/lib/facebook/publishPost";
+
+import {
+  publishYouTubeVideo,
+  PublishYouTubeError,
+} from "@/lib/youtube/publishPost";
+
+import {
+  publishTikTokVideo,
+  PublishTikTokError,
+} from "@/lib/tiktok/publishPost";
+
+import {
+  publishLinkedInPost,
+  PublishLinkedInError,
+} from "@/lib/linkedin/publishPost";
+
+export const maxDuration = 120;
+
+const WINDOW_MINUTES = 15;
+const WORKFLOW_STAGGER_MINUTES = 0;
+const MAX_PUBLISH_ATTEMPTS = 2;
+const MAX_CONCURRENT_ACCOUNT_LOOPS = 6;
+const EXCLUDED_CALENDAR_PLATFORMS = new Set(["x", "twitter"]);
+const DEFAULT_TIMEZONE = "UTC";
+const MINUTES_PER_DAY = 24 * 60;
+
+/*
+- ================================================================
+- TIME HELPERS (timezone-aware, DST-safe, midnight-safe)
+- ================================================================
+ */
+
+const WEEKDAY_TO_NUMBER: Record<string, number> = {
+  Sun: 0,
+  Mon: 1,
+  Tue: 2,
+  Wed: 3,
+  Thu: 4,
+  Fri: 5,
+  Sat: 6,
+};
+
+function normalizeTimeZone(timeZone?: string | null): string {
+  const candidate = (timeZone || "").trim();
+  if (!candidate) return DEFAULT_TIMEZONE;
+
+  const normalizedAlias =
+    candidate === "Asia/Calcutta" ? "Asia/Kolkata" : candidate;
+
+  try {
+    Intl.DateTimeFormat("en-US", { timeZone: normalizedAlias });
+    return normalizedAlias;
+  } catch {
+    return DEFAULT_TIMEZONE;
+  }
+}
+
+function getZonedDayOfWeek(date: Date, timeZone: string): number {
+  const safeTz = normalizeTimeZone(timeZone);
+  try {
+    const weekday = new Intl.DateTimeFormat("en-US", {
+      timeZone: safeTz,
+      weekday: "short",
+    }).format(date);
+    return WEEKDAY_TO_NUMBER[weekday] ?? date.getUTCDay();
+  } catch {
+    return date.getUTCDay();
+  }
+}
+
+function getZonedTimeMinutes(date: Date, timeZone: string): number {
+  const safeTz = normalizeTimeZone(timeZone);
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone: safeTz,
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    }).formatToParts(date);
+
+    const hourPart = parts.find((part) => part.type === "hour")?.value;
+    const minutePart = parts.find((part) => part.type === "minute")?.value;
+
+    let hour = Number(hourPart);
+    const minute = Number(minutePart);
+    if (hour === 24) hour = 0;
+
+    return (
+      (Number.isFinite(hour) ? hour : 0) * 60 +
+      (Number.isFinite(minute) ? minute : 0)
+    );
+  } catch {
+    return date.getUTCHours() * 60 + date.getUTCMinutes();
+  }
+}
+
+function getZonedDateString(date: Date, timeZone: string): string {
+  const safeTz = normalizeTimeZone(timeZone);
+  try {
+    return new Intl.DateTimeFormat("en-CA", {
+      timeZone: safeTz,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(date);
+  } catch {
+    return date.toISOString().slice(0, 10);
+  }
+}
+
+function timeStringToMinutes(time: string): number {
+  const [hoursRaw, minutesRaw] = String(time || "").split(":");
+  const hours = Number(hoursRaw);
+  const minutes = Number(minutesRaw);
+  return (
+    (Number.isFinite(hours) ? hours : 0) * 60 +
+    (Number.isFinite(minutes) ? minutes : 0)
+  );
+}
+
+function isWallClockSlotDue(params: {
+  slotDayOfWeek: number;
+  slotMinutesOfDay: number;
+  currentDayOfWeek: number;
+  currentMinutesOfDay: number;
+  windowMinutes: number;
+}): boolean {
+  const {
+    slotDayOfWeek,
+    slotMinutesOfDay,
+    currentDayOfWeek,
+    currentMinutesOfDay,
+    windowMinutes,
+  } = params;
+
+  const rawDiff = currentMinutesOfDay - slotMinutesOfDay;
+  const wrappedFromPreviousDay =
+    rawDiff < 0 && rawDiff + MINUTES_PER_DAY < windowMinutes;
+  const minutesSinceSlot =
+    rawDiff >= 0 ? rawDiff : rawDiff + MINUTES_PER_DAY;
+
+  if (minutesSinceSlot < 0 || minutesSinceSlot >= windowMinutes) {
+    return false;
+  }
+
+  const expectedDayOfWeek = wrappedFromPreviousDay
+    ? (currentDayOfWeek + 6) % 7
+    : currentDayOfWeek;
+
+  return slotDayOfWeek === expectedDayOfWeek;
+}
+
+/*
+- ================================================================
+- DURATION / EXPIRY CHECK
+- ================================================================
+ */
+
+const DURATION_MONTHS: Record<string, number> = {
+  "1_month": 1,
+  "3_months": 3,
+  "6_months": 6,
+  "12_months": 12,
+};
+
+function isWorkflowExpired(
+  createdAt: string,
+  settings:
+    | {
+        duration_type: string | null;
+        start_date: string | null;
+        end_date: string | null;
+      }
+    | undefined,
+  todayDateString: string
+): boolean {
+  if (!settings?.duration_type) {
+    return false;
+  }
+
+  const { duration_type, start_date, end_date } = settings;
+  if (duration_type === "unlimited") {
+    return false;
+  }
+
+  if (end_date) {
+    return todayDateString > end_date;
+  }
+
+  if (duration_type === "custom") {
+    return false;
+  }
+
+  const months = DURATION_MONTHS[duration_type];
+  if (!months) {
+    return false;
+  }
+
+  const startIso = start_date ? `${start_date}T00:00:00.000Z` : createdAt;
+  const start = new Date(startIso);
+  if (Number.isNaN(start.getTime())) {
+    return false;
+  }
+
+  const expiry = new Date(start);
+  expiry.setUTCMonth(expiry.getUTCMonth() + months);
+
+  const today = new Date(`${todayDateString}T00:00:00.000Z`);
+  return today.getTime() > expiry.getTime();
+}
+
+/*
+- ================================================================
+- PER-ACCOUNT ISOLATED EXECUTION HELPERS
+- ================================================================
+ */
+
+type ScheduleFailureReason = "account_missing" | "account_disconnected" | "publish_error";
+
+type ScheduleRunInsert = {
+  schedule_slot_id: string;
+  workflow_id: string;
+  run_date: string;
+  status: "success" | "failed" | "retrying" | "running" | "queued" | "skipped" | "missed";
+  content_id: string | null;
+  error_message: string | null;
+  failure_reason?: ScheduleFailureReason | null;
+  attempt_count?: number;
+  next_retry_at?: string | null;
+  locked_until?: string | null;
+  platform?: string | null;
+  account_id?: string | null;
+  user_id?: string | null;
+  platform_post_id?: string | null;
+};
+
+function classifyAccountFailureReason(params: {
+  accountId: string | null;
+  errorMessage: string;
+}): ScheduleFailureReason {
+  if (!params.accountId || !params.accountId.trim()) {
+    return "account_missing";
+  }
+  const msg = (params.errorMessage || "").toLowerCase();
+  if (
+    msg.includes("not found") ||
+    msg.includes("missing") ||
+    msg.includes("no connected") ||
+    msg.includes("explicit accountid")
+  ) {
+    return "account_missing";
+  }
+  if (
+    isAuthReconnectError(msg) ||
+    msg.includes("disconnected") ||
+    msg.includes("reconnect")
+  ) {
+    return "account_disconnected";
+  }
+  return "publish_error";
+}
+
+type ScheduleSlot = {
+  id: string;
+  workflow_id: string;
+  day_of_week: number;
+  slot_number: number;
+  post_time: string;
+  content_type: string;
+  enabled: boolean;
+  pending_post_time?: string | null;
+  effective_from_date?: string | null;
+};
+
+type WorkflowSettingsRow = {
+  workflow_id: string;
+  duration_type: string | null;
+  start_date: string | null;
+  end_date: string | null;
+  timezone: string | null;
+};
+
+type DueSlot = {
+  slot: ScheduleSlot;
+  workflowId: string;
+  userId: string;
+  timezone: string;
+  runDate: string;
+};
+
+type PublishTarget = {
+  platform: string;
+  account_id: string | null;
+};
+
+type TargetOutcome = {
+  platform: string;
+  accountId: string | null;
+  ok: boolean;
+  attempts: number;
+  error?: string;
+};
+
+async function runWithConcurrencyLimit<T, R>(
+  items: T[],
+  concurrency: number,
+  worker: (item: T, index: number) => Promise<R>
+): Promise<PromiseSettledResult<R>[]> {
+  const limit = Math.max(1, concurrency);
+  const results: PromiseSettledResult<R>[] = new Array(items.length);
+  let nextIndex = 0;
+
+  async function runner() {
+    while (nextIndex < items.length) {
+      const current = nextIndex++;
+      try {
+        const value = await worker(items[current], current);
+        results[current] = { status: "fulfilled", value };
+      } catch (reason) {
+        results[current] = { status: "rejected", reason };
+      }
+    }
+  }
+
+  const workers = Array.from(
+    { length: Math.min(limit, items.length) },
+    () => runner()
+  );
+  await Promise.all(workers);
+  return results;
+}
+
+function getErrorMessage(err: unknown): string {
+  if (
+    err instanceof PublishFacebookError ||
+    err instanceof PublishPostError ||
+    err instanceof PublishYouTubeError ||
+    err instanceof PublishTikTokError ||
+    err instanceof PublishLinkedInError ||
+    err instanceof Error
+  ) {
+    return err.message;
+  }
+  return "Publish failed";
+}
+
+/**
+ * Independent execution loop for a single social account/platform target.
+ * Errors, retries, and reconnect flags are strictly scoped to this account
+ * and never throw out to affect sibling accounts.
+ */
+async function runIsolatedAccountLoop(params: {
+  supabaseAdmin: SupabaseClient;
+  userId: string;
+  contentId: string;
+  workflowId: string | null;
+  target: PublishTarget;
+}): Promise<TargetOutcome> {
+  const { supabaseAdmin, userId, contentId, workflowId, target } = params;
+  const platform = (target.platform || "").trim().toLowerCase();
+  const accountId = target.account_id ?? null;
+  let lastError = "Publish failed";
+
+  for (let attempt = 1; attempt <= MAX_PUBLISH_ATTEMPTS; attempt++) {
+    try {
+      if (!accountId) {
+        throw new Error("Missing explicit accountId for platform " + platform + " on content " + contentId);
+        }
+        const explicitAccountId = accountId;
+              if (platform === "facebook") {
+        await publishFacebookPost(userId, contentId, explicitAccountId);
+      } else if (platform === "instagram") {
+        await publishInstagramPost(userId, contentId, explicitAccountId);
+      } else if (platform === "youtube") {
+        await publishYouTubeVideo(userId, contentId, workflowId ?? null, explicitAccountId);
+      } else if (platform === "tiktok") {
+        await publishTikTokVideo(userId, contentId, explicitAccountId);
+      } else if (platform === "linkedin") {
+        await publishLinkedInPost(userId, contentId, explicitAccountId);
+      } else {
+        throw new Error(`Unsupported platform: ${platform}`);
+      }
+
+      return {
+        platform,
+        accountId,
+        ok: true,
+        attempts: attempt,
+      };
+    } catch (err) {
+      lastError = getErrorMessage(err);
+      await flagAccountReconnectNeeded(
+        supabaseAdmin,
+        userId,
+        platform,
+        accountId,
+        lastError
+      );
+
+      if (shouldRetryPublishAttempt({ attempt, maxAttempts: MAX_PUBLISH_ATTEMPTS, errorMessage: lastError, isAuthError: isAuthReconnectError(lastError) })) {
+        await new Promise((resolve) => setTimeout(resolve, 1000 * attempt));
+      }
+    }
+  }
+
+  return {
+    platform,
+    accountId,
+    ok: false,
+    attempts: MAX_PUBLISH_ATTEMPTS,
+    error: lastError,
+  };
+}
+
+async function publishAcrossTargetsIsolated(params: {
+  supabaseAdmin: SupabaseClient;
+  userId: string;
+  contentId: string;
+  workflowId: string | null;
+  targets: PublishTarget[];
+}): Promise<{
+  outcomes: TargetOutcome[];
+  succeededCount: number;
+  failedCount: number;
+  errors: string[];
+}> {
+  const settled = await runWithConcurrencyLimit(
+    params.targets,
+    MAX_CONCURRENT_ACCOUNT_LOOPS,
+    (target) =>
+      runIsolatedAccountLoop({
+        supabaseAdmin: params.supabaseAdmin,
+        userId: params.userId,
+        contentId: params.contentId,
+        workflowId: params.workflowId,
+        target,
+      })
+  );
+
+  const outcomes: TargetOutcome[] = settled.map((item, idx) => {
+    if (item.status === "fulfilled") {
+      return item.value;
+    }
+    const fallbackPlatform = (
+      params.targets[idx]?.platform || "unknown"
+    ).toLowerCase();
+    return {
+      platform: fallbackPlatform,
+      accountId: params.targets[idx]?.account_id ?? null,
+      ok: false,
+      attempts: MAX_PUBLISH_ATTEMPTS,
+      error: getErrorMessage(item.reason),
+    };
+  });
+
+  const partitionedOutcomes = partitionTargetOutcomes(outcomes);
+  const succeededCount = partitionedOutcomes.succeeded.length;
+  const failedOutcomes = partitionedOutcomes.failed;
+  const errors = failedOutcomes.map(
+    (o) =>
+      `${o.platform}${o.accountId ? `[${o.accountId}]` : ""} (attempt ${o.attempts}): ${
+        o.error || "Publish failed"
+      }`
+  );
+
+  return {
+    outcomes,
+    succeededCount,
+    failedCount: failedOutcomes.length,
+    errors,
+  };
+}
+
+/*
+- ================================================================
+- ROUTE
+- ================================================================
+ */
+
+export async function POST(request: Request) {
+  return handleScheduler(request);
+}
+
+export async function GET(request: Request) {
+  return handleScheduler(request);
+}
+
+async function handleScheduler(request: Request) {
+  const cronSecret = process.env.CRON_SECRET;
+
+  if (!cronSecret) {
+    return NextResponse.json(
+      { error: "CRON_SECRET is not configured on the server." },
+      { status: 500 }
+    );
+  }
+
+  const authHeader = request.headers.get("authorization");
+
+  if (authHeader !== `Bearer ${cronSecret}`) {
+    return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
+  }
+
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+  if (!supabaseUrl || !serviceRoleKey) {
+    return NextResponse.json(
+      { error: "Server is missing required Supabase configuration." },
+      { status: 500 }
+    );
+  }
+
+  const supabaseAdmin = createSupabaseClient(supabaseUrl, serviceRoleKey, {
+    auth: {
+      autoRefreshToken: false,
+      persistSession: false,
+    },
+  });
+
+  await recoverStuckPublishingContent(supabaseAdmin);
+  const now = new Date();
+
+  const dueSlots: DueSlot[] = [];
+  let slotResults: Array<{
+    scheduleSlotId: string;
+    workflowId: string;
+    status: string;
+    detail?: string;
+    targets?: TargetOutcome[];
+  }> = [];
+
+  try {
+    const { data: slots, error: slotsError } = await supabaseAdmin
+      .from("workflow_schedule_slots")
+      .select(
+        "id, workflow_id, day_of_week, slot_number, post_time, content_type, enabled, pending_post_time, effective_from_date"
+      )
+      .eq("enabled", true);
+
+    if (slotsError) {
+      console.error("Scheduler slots lookup error:", slotsError);
+      return NextResponse.json(
+        { error: slotsError.message || "Unable to load schedule slots." },
+        { status: 500 }
+      );
+    }
+
+    const allSlots: ScheduleSlot[] = slots ?? [];
+
+    if (allSlots.length > 0) {
+      const workflowIds = Array.from(
+        new Set(allSlots.map((slot) => slot.workflow_id))
+      );
+
+      const { data: workflows, error: workflowsError } = await supabaseAdmin
+        .from("workflows")
+        .select("id, user_id, active, status, created_at")
+        .in("id", workflowIds)
+        .order("created_at", { ascending: true });
+
+      if (workflowsError) {
+        console.error("Scheduler workflows lookup error:", workflowsError);
+        return NextResponse.json(
+          { error: workflowsError.message || "Unable to load workflows." },
+          { status: 500 }
+        );
+      }
+
+      const workflowList = workflows ?? [];
+      const userIds = Array.from(new Set(workflowList.map((w) => w.user_id)));
+
+      const { data: profiles } = await supabaseAdmin
+        .from("profiles")
+        .select("id, plan_tier")
+        .in("id", userIds);
+
+      const planByUserId = new Map<string, string | null>(
+        (profiles ?? []).map((p) => [p.id, p.plan_tier ?? null])
+      );
+
+      const allowedWorkflowIds = new Set<string>();
+      const workflowStaggerMinutes = new Map<string, number>();
+      const workflowsByUser = new Map<string, typeof workflowList>();
+
+      for (const wf of workflowList) {
+        const list = workflowsByUser.get(wf.user_id) ?? [];
+        list.push(wf);
+        workflowsByUser.set(wf.user_id, list);
+      }
+
+      for (const [uid, uWorkflows] of workflowsByUser.entries()) {
+        const plan = getPlanConfig(planByUserId.get(uid));
+        let activeIndex = 0;
+
+        for (const wf of uWorkflows) {
+          if (wf.active !== true) {
+            continue;
+          }
+          if (activeIndex < plan.maxWorkflows) {
+            allowedWorkflowIds.add(wf.id);
+            workflowStaggerMinutes.set(
+              wf.id,
+              activeIndex * WORKFLOW_STAGGER_MINUTES
+            );
+            activeIndex += 1;
+          }
+        }
+      }
+
+      const workflowMap = new Map(
+        workflowList.map((workflow) => [workflow.id, workflow])
+      );
+
+      const { data: settingsRows, error: settingsError } = await supabaseAdmin
+        .from("workflow_settings")
+        .select("workflow_id, duration_type, start_date, end_date, timezone")
+        .in("workflow_id", workflowIds);
+
+      if (settingsError) {
+        console.error("Scheduler settings lookup error:", settingsError);
+      }
+
+      const settingsMap = new Map<string, WorkflowSettingsRow>(
+        (settingsRows ?? []).map((row) => [
+          row.workflow_id,
+          row as WorkflowSettingsRow,
+        ])
+      );
+
+      for (const slot of allSlots) {
+        if (slot.pending_post_time && slot.effective_from_date) {
+          const wf = workflowMap.get(slot.workflow_id);
+          if (wf) {
+            const tz = normalizeTimeZone(
+              settingsMap.get(slot.workflow_id)?.timezone
+            );
+            const localDate = getZonedDateString(now, tz);
+            if (localDate >= slot.effective_from_date) {
+              await supabaseAdmin
+                .from("workflow_schedule_slots")
+                .update({
+                  post_time: slot.pending_post_time,
+                  pending_post_time: null,
+                  effective_from_date: null,
+                  updated_at: new Date().toISOString(),
+                })
+                .eq("id", slot.id);
+              slot.post_time = slot.pending_post_time;
+              slot.pending_post_time = null;
+              slot.effective_from_date = null;
+            }
+          }
+        }
+      }
+
+      for (const slot of allSlots) {
+        const workflow = workflowMap.get(slot.workflow_id);
+        if (!workflow || workflow.active !== true) {
+          continue;
+        }
+        if (!allowedWorkflowIds.has(slot.workflow_id)) {
+          continue;
+        }
+
+        const timezone = normalizeTimeZone(
+          settingsMap.get(slot.workflow_id)?.timezone
+        );
+        const zonedDow = getZonedDayOfWeek(now, timezone);
+        const zonedMinutes = getZonedTimeMinutes(now, timezone);
+        const staggerOffset = workflowStaggerMinutes.get(slot.workflow_id) ?? 0;
+        const effectiveSlotMinutes =
+          (timeStringToMinutes(slot.post_time) + staggerOffset) % MINUTES_PER_DAY;
+
+        const isDue = isWallClockSlotDue({
+          slotDayOfWeek: slot.day_of_week,
+          slotMinutesOfDay: effectiveSlotMinutes,
+          currentDayOfWeek: zonedDow,
+          currentMinutesOfDay: zonedMinutes,
+          windowMinutes: WINDOW_MINUTES,
+        });
+
+        if (!isDue) {
+          continue;
+        }
+
+        dueSlots.push({
+          slot,
+          workflowId: slot.workflow_id,
+          userId: workflow.user_id,
+          timezone,
+          runDate: getZonedDateString(now, timezone),
+        });
+      }
+      void Promise.resolve(supabaseAdmin.rpc("claim_due_schedule_runs", { p_batch_size: 20, p_lock_seconds: 120 })).catch(() => null);
+
+
+      const settledSlots = await runWithConcurrencyLimit(
+        dueSlots,
+        MAX_CONCURRENT_ACCOUNT_LOOPS,
+        async (due) => {
+          const { slot, workflowId, userId, runDate } = due;
+          const workflow = workflowMap.get(workflowId)!;
+          const settings = settingsMap.get(workflowId);
+
+          if (isWorkflowExpired(workflow.created_at, settings, runDate)) {
+            await supabaseAdmin
+              .from("workflows")
+              .update({ active: false, status: "completed" })
+              .eq("id", workflowId);
+
+            await insertRun(supabaseAdmin, {
+              schedule_slot_id: slot.id,
+              workflow_id: workflowId,
+              run_date: runDate,
+              status: "skipped",
+              content_id: null,
+              error_message:
+                "Workflow duration has ended; workflow deactivated.",
+            });
+
+            return {
+              scheduleSlotId: slot.id,
+              workflowId,
+              status: "skipped",
+              detail: "Workflow duration has ended.",
+            };
+          }
+
+
+
+          let queuedContent: {
+            id: string;
+            type: string;
+            status: string;
+          } | null = null;
+
+          const { data: queuedRow, error: queuedContentError } =
+            await supabaseAdmin
+              .from("content")
+              .select("id, type, status")
+              .eq("workflow_id", workflowId)
+              .eq("status", "queued")
+              .order("created_at", { ascending: true })
+              .limit(1)
+              .maybeSingle();
+
+          if (queuedContentError) {
+            console.error(
+              "Scheduler content lookup error:",
+              queuedContentError
+            );
+            await insertRun(supabaseAdmin, {
+              schedule_slot_id: slot.id,
+              workflow_id: workflowId,
+              run_date: runDate,
+              status: "failed",
+              content_id: null,
+              error_message: queuedContentError.message,
+            });
+
+            return {
+              scheduleSlotId: slot.id,
+              workflowId,
+              status: "failed",
+              detail: queuedContentError.message,
+            };
+          }
+
+          queuedContent = queuedRow;
+
+          if (!queuedContent) {
+            const { data: workflowMeta } = await supabaseAdmin
+              .from("workflows")
+              .select("id, source, mode")
+              .eq("id", workflowId)
+              .maybeSingle();
+
+            const isUserUpload =
+              workflowMeta?.source === "user_uploaded" ||
+              workflowMeta?.mode === "user_uploaded";
+
+            if (!isUserUpload) {
+              try {
+                const origin = new URL(request.url).origin;
+                const genRes = await fetch(
+                  `${origin}/api/ai-director/run-daily`,
+                  {
+                    method: "POST",
+                    headers: {
+                      "Content-Type": "application/json",
+                      Authorization: `Bearer ${cronSecret}`,
+                    },
+                    body: JSON.stringify({ workflowId, runDate }),
+                  }
+                );
+
+                const genJson = await genRes.json().catch(() => ({}));
+                if (!genRes.ok) {
+                  throw new Error(
+                    genJson?.error ||
+                      `Daily generation failed (${genRes.status})`
+                  );
+                }
+
+                const { data: newlyQueued, error: requeueError } =
+                  await supabaseAdmin
+                    .from("content")
+                    .select("id, type, status")
+                    .eq("workflow_id", workflowId)
+                    .eq("status", "queued")
+                    .order("created_at", { ascending: true })
+                    .limit(1)
+                    .maybeSingle();
+
+                if (requeueError) {
+                  throw new Error(requeueError.message);
+                }
+
+                queuedContent = newlyQueued;
+              } catch (genErr) {
+                const msg =
+                  genErr instanceof Error
+                    ? genErr.message
+                    : "Daily generation failed.";
+                await insertRun(supabaseAdmin, {
+                  schedule_slot_id: slot.id,
+                  workflow_id: workflowId,
+                  run_date: runDate,
+                  status: "failed",
+                  content_id: null,
+                  error_message: msg,
+                });
+
+                return {
+                  scheduleSlotId: slot.id,
+                  workflowId,
+                  status: "failed",
+                  detail: msg,
+                };
+              }
+
+              if (!queuedContent) {
+                await insertRun(supabaseAdmin, {
+                  schedule_slot_id: slot.id,
+                  workflow_id: workflowId,
+                  run_date: runDate,
+                  status: "skipped",
+                  content_id: null,
+                  error_message:
+                    "No queued content available after daily generation.",
+                });
+
+                return {
+                  scheduleSlotId: slot.id,
+                  workflowId,
+                  status: "skipped",
+                  detail:
+                    "No queued content available after daily generation.",
+                };
+              }
+            }
+
+            if (!queuedContent) {
+              const { data: allContent, error: allContentError } =
+                await supabaseAdmin
+                  .from("content")
+                  .select(
+                    "id, type, title, caption, hashtags, image_url, platform, status, created_at"
+                  )
+                  .eq("workflow_id", workflowId)
+                  .not("image_url", "is", null)
+                  .order("created_at", { ascending: true });
+
+                            if (allContentError || !allContent || allContent.length === 0) {
+                const wfAutoApprove = Boolean((workflow as { auto_approve?: boolean | null } | undefined)?.auto_approve);
+                const wfEvergreen = Boolean((workflow as { evergreen_enabled?: boolean | null } | undefined)?.evergreen_enabled);
+                const evergreenPick = selectEvergreenReuseItem({
+                  workflowEvergreenEnabled: wfEvergreen,
+                  candidates: [],
+                });
+
+                if (!evergreenPick) {
+                  await insertRun(supabaseAdmin, {
+                    schedule_slot_id: slot.id,
+                    workflow_id: workflowId,
+                    run_date: runDate,
+                    status: "missed",
+                    content_id: null,
+                    error_message:
+                      "No ready/approved content available at post time (run marked missed; generation runs only via pre-generate).",
+                  });
+
+                  await reportProjectIncident({
+                    fingerprint: `scheduler-missed-no-ready:${workflowId}:${runDate}`,
+                    source: "watchdog_probe",
+                    severity: "warning",
+                    category: "publishing",
+                    title: "Scheduled Run Missed (No Ready Content)",
+                    summary: `No ready/approved content for slot ${slot.id} on ${runDate}; run marked missed without inline generation.`,
+                    recommendedAction: "Ensure pre-generate runs ahead of schedule and approve pending content.",
+                    affectedRouteOrFeature: "/api/cron/scheduler",
+                    affectedUserId: userId,
+                  }).catch(() => {});
+
+                  return {
+                    scheduleSlotId: slot.id,
+                    workflowId,
+                    status: "missed",
+                    detail: "No ready/approved content available; marked missed.",
+                  };
+                }
+                void wfAutoApprove;
+              }
+
+              type MediaTemplate = {
+                type: string;
+                title: string | null;
+                caption: string | null;
+                hashtags: string[] | null;
+                image_url: string;
+                platform: string | null;
+              };
+
+              const library: MediaTemplate[] = [];
+              const seenUrls = new Set<string>();
+
+              for (const row of (allContent ?? [])) {
+                if (!row.image_url || seenUrls.has(row.image_url)) continue;
+                seenUrls.add(row.image_url);
+                library.push({
+                  type: row.type || "post",
+                  title: row.title ?? null,
+                  caption: row.caption ?? null,
+                  hashtags: Array.isArray(row.hashtags) ? row.hashtags : [],
+                  image_url: row.image_url,
+                  platform: row.platform ?? "instagram",
+                });
+              }
+
+              if (library.length === 0) {
+                await insertRun(supabaseAdmin, {
+                  schedule_slot_id: slot.id,
+                  workflow_id: workflowId,
+                  run_date: runDate,
+                  status: "skipped",
+                  content_id: null,
+                  error_message: "No media library to rotate.",
+                });
+
+                return {
+                  scheduleSlotId: slot.id,
+                  workflowId,
+                  status: "skipped",
+                  detail: "No media library to rotate.",
+                };
+              }
+
+              const published = (allContent ?? [])
+                  .filter((row) => row.status === "published")
+                .sort((a, b) =>
+                  String(b.created_at).localeCompare(String(a.created_at))
+                );
+
+              const lastUrl = published[0]?.image_url ?? null;
+              let nextIndex = 0;
+
+              if (lastUrl) {
+                const lastIndex = library.findIndex(
+                  (item) => item.image_url === lastUrl
+                );
+                if (lastIndex >= 0) {
+                  nextIndex = (lastIndex + 1) % library.length;
+                }
+              }
+
+              const template = library[nextIndex];
+
+              const { data: cycled, error: cycleError } = await supabaseAdmin
+                .from("content")
+                .insert({
+                  user_id: userId,
+                  workflow_id: workflowId,
+                  type: template.type,
+                  title: template.title,
+                  caption: template.caption,
+                  hashtags: template.hashtags || [],
+                  image_url: template.image_url,
+                  platform: template.platform || "instagram",
+                  status: "queued",
+                })
+                .select("id, type, status")
+                .single();
+
+              if (cycleError || !cycled) {
+                console.error("Rotate content insert error:", cycleError);
+                await insertRun(supabaseAdmin, {
+                  schedule_slot_id: slot.id,
+                  workflow_id: workflowId,
+                  run_date: runDate,
+                  status: "failed",
+                  content_id: null,
+                  error_message:
+                    cycleError?.message ||
+                    "Failed to rotate content for this workflow.",
+                });
+
+                return {
+                  scheduleSlotId: slot.id,
+                  workflowId,
+                  status: "failed",
+                  detail: "Failed to rotate content.",
+                };
+              }
+
+              queuedContent = cycled;
+            }
+          }
+
+          const { data: claimedContent, error: claimError } =
+            await supabaseAdmin
+              .from("content")
+              .update({ status: "publishing" })
+              .eq("id", queuedContent.id)
+              .eq("status", "queued")
+              .select()
+              .maybeSingle();
+
+          if (claimError || !claimedContent) {
+            await insertRun(supabaseAdmin, {
+              schedule_slot_id: slot.id,
+              workflow_id: workflowId,
+              run_date: runDate,
+              status: "skipped",
+              content_id: queuedContent.id,
+              error_message:
+                "Content was already claimed by another schedule slot.",
+            });
+
+            return {
+              scheduleSlotId: slot.id,
+              workflowId,
+              status: "skipped",
+              detail: "Content already claimed.",
+            };
+          }
+
+          try {
+            const { data: workflowAccounts, error: waError } =
+              await supabaseAdmin
+                .from("workflow_accounts")
+                .select("platform, account_id")
+                .eq("workflow_id", workflowId);
+
+            if (waError) {
+              throw new Error(waError.message);
+            }
+
+            const accounts = (workflowAccounts ?? []).filter(
+              (acc) => typeof acc.account_id === "string" && acc.account_id.trim().length > 0
+            );
+            if (accounts.length === 0) {
+              const missingMsg = `Missing explicit account_id on workflow_accounts for workflow ${workflowId}.`;
+              await insertRun(supabaseAdmin, {
+                schedule_slot_id: slot.id,
+                workflow_id: workflowId,
+                run_date: runDate,
+                status: "failed",
+                content_id: claimedContent.id,
+                error_message: missingMsg,
+                failure_reason: "account_missing",
+                attempt_count: 1,
+                next_retry_at: null,
+                locked_until: null,
+              });
+              throw new Error(missingMsg);
+            }
+            const targets: PublishTarget[] = accounts;
+
+            const batch = await publishAcrossTargetsIsolated({
+              supabaseAdmin,
+              userId,
+              contentId: claimedContent.id,
+              workflowId,
+              targets,
+            });
+
+            if (batch.succeededCount === 0) {
+              throw new Error(
+                batch.errors.join(" | ") || "All targets failed."
+              );
+            }
+
+            await supabaseAdmin
+              .from("content")
+              .update({
+                status: "published",
+                published_at: new Date().toISOString(),
+              })
+              .eq("id", claimedContent.id);
+
+            for (const outcome of batch.outcomes) {
+              if (outcome.ok && outcome.accountId) {
+                await recordPublication({
+                  supabaseAdmin,
+                  userId,
+                  accountId: outcome.accountId,
+                  platform: outcome.platform,
+                  contentId: claimedContent.id,
+                  metadata: {
+                    source: "workflow_slot",
+                    workflowId,
+                    scheduleSlotId: slot.id,
+                    attempts: outcome.attempts,
+                  },
+                });
+              }
+            }
+
+            await insertRun(supabaseAdmin, {
+              schedule_slot_id: slot.id,
+              workflow_id: workflowId,
+              run_date: runDate,
+              status: "success",
+              content_id: claimedContent.id,
+              error_message:
+                batch.failedCount > 0
+                  ? `Partial (${batch.succeededCount}/${targets.length}): ${batch.errors.join(" | ")}`
+                  : null,
+            });
+
+            return {
+              scheduleSlotId: slot.id,
+              workflowId,
+              status: "success",
+              detail:
+                batch.failedCount > 0
+                  ? `Partial (${batch.succeededCount}/${targets.length}): ${batch.errors.join(" | ")}`
+                  : undefined,
+              targets: batch.outcomes,
+            };
+          } catch (publishError) {
+            await supabaseAdmin
+              .from("content")
+              .update({ status: "queued" })
+              .eq("id", claimedContent.id);
+
+            const message = getErrorMessage(publishError);
+
+            await insertRun(supabaseAdmin, {
+              schedule_slot_id: slot.id,
+              workflow_id: workflowId,
+              run_date: runDate,
+              status: "failed",
+              content_id: claimedContent.id,
+              error_message: message,
+            });
+
+            return {
+              scheduleSlotId: slot.id,
+              workflowId,
+              status: "failed",
+              detail: message,
+            };
+          }
+        }
+      );
+
+      slotResults = settledSlots.map((res, idx) => {
+        if (res.status === "fulfilled") return res.value;
+        const fallback = dueSlots[idx];
+        return {
+          scheduleSlotId: fallback?.slot.id || "unknown",
+          workflowId: fallback?.workflowId || "unknown",
+          status: "failed",
+          detail: getErrorMessage(res.reason),
+        };
+      });
+    }
+
+    const dueCalendarRows: Array<{
+      row: Record<string, unknown>;
+      platform: string;
+    }> = [];
+
+    const { data: calendarRows, error: calendarError } = await supabaseAdmin
+      .from("calendar_posts")
+      .select(
+        "id, user_id, account_id, platform, scheduled_date, scheduled_time, timezone, media_url, caption, status"
+      )
+      .eq("status", "scheduled");
+
+    if (calendarError) {
+      console.error("Calendar posts lookup error:", calendarError);
+    } else {
+      for (const row of calendarRows ?? []) {
+        const platform = (row.platform || "").trim().toLowerCase();
+        if (!platform || EXCLUDED_CALENDAR_PLATFORMS.has(platform)) {
+          continue;
+        }
+
+        const tz = normalizeTimeZone(row.timezone);
+        const localDate = getZonedDateString(now, tz);
+        const localMinutes = getZonedTimeMinutes(now, tz);
+        const slotMinutes = timeStringToMinutes(
+          String(row.scheduled_time).slice(0, 5)
+        );
+
+        const elapsedSinceSlot =
+          (localMinutes - slotMinutes + MINUTES_PER_DAY) % MINUTES_PER_DAY;
+        const isPastOrWithinWindow =
+          elapsedSinceSlot >= 0 && elapsedSinceSlot < WINDOW_MINUTES;
+
+        const matchesDateOrRollover = isCalendarPostDueWithFullDateRollover({
+          scheduledDate: String(row.scheduled_date || ""),
+          scheduledMinutesOfDay: slotMinutes,
+          localDate,
+          localMinutesOfDay: localMinutes,
+          windowMinutes: WINDOW_MINUTES,
+        });
+
+        if (!matchesDateOrRollover || !isPastOrWithinWindow) continue;
+        dueCalendarRows.push({ row, platform });
+      }
+    }
+
+    const settledCalendar = await runWithConcurrencyLimit(
+      dueCalendarRows,
+      MAX_CONCURRENT_ACCOUNT_LOOPS,
+      async ({ row, platform }) => {
+        const { data: claimed, error: claimErr } = await supabaseAdmin
+          .from("calendar_posts")
+          .update({ status: "publishing" })
+          .eq("id", row.id)
+          .eq("status", "scheduled")
+          .select()
+          .maybeSingle();
+
+        if (claimErr || !claimed) {
+          return {
+            id: row.id,
+            platform,
+            status: "skipped",
+            detail: "Already claimed",
+          };
+        }
+
+        try {
+          const isVideo = /\.(mp4|mov|webm|m4v|ogg)(\?|$)/i.test(
+            claimed.media_url || ""
+          );
+
+          const contentType = isVideo
+            ? platform === "instagram" || platform === "tiktok"
+              ? "reel"
+              : "video"
+            : "post";
+
+          const { data: contentRow, error: contentErr } = await supabaseAdmin
+            .from("content")
+            .insert({
+              user_id: claimed.user_id,
+              workflow_id: null,
+              type: contentType,
+              title: claimed.caption ? claimed.caption.slice(0, 80) : null,
+              caption: claimed.caption,
+              hashtags: [],
+              image_url: claimed.media_url,
+              status: "queued",
+              platform,
+            })
+            .select("id")
+            .single();
+
+          if (contentErr || !contentRow) {
+            throw new Error(
+              contentErr?.message ||
+                "Failed to create content for calendar post"
+            );
+          }
+
+          const batch = await publishAcrossTargetsIsolated({
+            supabaseAdmin,
+            userId: claimed.user_id,
+            contentId: contentRow.id,
+            workflowId: null,
+            targets: [{ platform, account_id: claimed.account_id }],
+          });
+
+          if (batch.succeededCount === 0) {
+            throw new Error(
+              batch.errors.join(" | ") || "Calendar publish failed"
+            );
+          }
+
+          await supabaseAdmin
+            .from("content")
+            .update({
+              status: "published",
+              published_at: new Date().toISOString(),
+            })
+            .eq("id", contentRow.id);
+
+          await supabaseAdmin
+            .from("calendar_posts")
+            .update({
+              status: "published",
+              published_at: new Date().toISOString(),
+              error_message: null,
+            })
+            .eq("id", claimed.id);
+
+          for (const outcome of batch.outcomes) {
+            if (outcome.ok && outcome.accountId) {
+              await recordPublication({
+                supabaseAdmin,
+                userId: claimed.user_id,
+                accountId: outcome.accountId,
+                platform: outcome.platform,
+                contentId: contentRow.id,
+                calendarPostId: claimed.id,
+                metadata: {
+                  source: "calendar_post",
+                  calendarPostId: claimed.id,
+                  attempts: outcome.attempts,
+                },
+              });
+            }
+          }
+
+          return {
+            id: claimed.id,
+            platform,
+            status: "success",
+          };
+        } catch (err) {
+          const message = getErrorMessage(err);
+
+          await supabaseAdmin
+            .from("calendar_posts")
+            .update({
+              status: "failed",
+              error_message: message,
+            })
+            .eq("id", claimed.id);
+
+          return {
+            id: claimed.id,
+            platform,
+            status: "failed",
+            detail: message,
+          };
+        }
+      }
+    );
+
+    const calendarResults = settledCalendar.map((res, idx) => {
+      if (res.status === "fulfilled") return res.value;
+      const fallback = dueCalendarRows[idx];
+      return {
+        id: fallback?.row?.id || "unknown",
+        platform: fallback?.platform,
+        status: "failed",
+        detail: getErrorMessage(res.reason),
+      };
+    });
+
+    return NextResponse.json({
+      success: true,
+      checkedAt: now.toISOString(),
+      dueSlotCount: dueSlots.length,
+      results: slotResults,
+      calendarResults,
+    });
+  } catch (error) {
+    console.error("Scheduler run error:", error);
+    return NextResponse.json(
+      {
+        error:
+          error instanceof Error ? error.message : "Scheduler run failed.",
+      },
+      { status: 500 }
+    );
+  }
+}
+
+function isAuthReconnectError(message: string): boolean {
+  const m = (message || "").toLowerCase();
+  return (
+    m.includes("invalid_grant") ||
+    m.includes("token refresh failed") ||
+    m.includes("reconnect") ||
+    m.includes("no refresh_token") ||
+    m.includes("oauth") ||
+    m.includes("unauthorized") ||
+    m.includes("401") ||
+    m.includes("190") ||
+    m.includes("revoked") ||
+    m.includes("expired")
+  );
+}
+
+async function flagAccountReconnectNeeded(
+  supabaseAdmin: SupabaseClient,
+  userId: string,
+  platform: string,
+  accountId: string | null,
+  reason: string
+) {
+  if (!isAuthReconnectError(reason)) return;
+
+  try {
+    if (accountId) {
+      await supabaseAdmin
+        .from("accounts")
+        .update({ connected: false })
+        .eq("id", accountId)
+        .eq("user_id", userId);
+
+      await supabaseAdmin
+        .from("accounts")
+        .update({ connected: false })
+        .eq("user_id", userId)
+        .eq("account_id", accountId);
+    } else if (platform) {
+      await supabaseAdmin
+        .from("accounts")
+        .update({ connected: false })
+        .eq("user_id", userId)
+        .ilike("platform", platform);
+    }
+  } catch (err) {
+    console.error("Failed to flag account reconnect state:", err);
+  }
+}
+
+async function recoverStuckPublishingContent(supabaseAdmin: SupabaseClient) {
+  const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+  await supabaseAdmin
+    .from("content")
+    .update({ status: "queued" })
+    .eq("status", "publishing")
+    .lt("updated_at", fiveMinutesAgo);
+}
+
+async function recordPublication(params: {
+  supabaseAdmin: SupabaseClient;
+  userId: string;
+  accountId: string | null;
+  platform: string;
+  contentId?: string | null;
+  calendarPostId?: string | null;
+  scheduleRunId?: string | null;
+  platformPostId?: string | null;
+  externalPostId?: string | null;
+  metadata?: Record<string, unknown>;
+}) {
+  const cleanAccountId =
+    typeof params.accountId === "string" && params.accountId.trim()
+      ? params.accountId.trim()
+      : null;
+  if (!cleanAccountId) {
+    console.warn("Skipping publications insert: missing explicit account_id");
+    return { ok: false, skipped: true as const };
+  }
+
+  const resolvedPlatformPostId =
+    typeof params.platformPostId === "string" && params.platformPostId.trim()
+      ? params.platformPostId.trim()
+      : typeof params.externalPostId === "string" && params.externalPostId.trim()
+      ? params.externalPostId.trim()
+      : null;
+
+  const rowPayload = {
+    user_id: params.userId,
+    account_id: cleanAccountId,
+    platform: (params.platform || "").trim().toLowerCase(),
+    content_id: params.contentId ?? null,
+    calendar_post_id: params.calendarPostId ?? null,
+    schedule_run_id: params.scheduleRunId ?? null,
+    external_post_id: resolvedPlatformPostId,
+    status: "published",
+    published_at: new Date().toISOString(),
+    metadata: {
+      ...(params.metadata ?? {}),
+      ...(resolvedPlatformPostId ? { platform_post_id: resolvedPlatformPostId } : {}),
+    },
+  };
+
+  let lastError: unknown = null;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const { error } = await params.supabaseAdmin.from("publications").insert(rowPayload);
+    if (!error) {
+      return { ok: true, attempts: attempt, platformPostId: resolvedPlatformPostId };
+    }
+    lastError = error;
+    if (attempt < 3) {
+      await new Promise((resolve) => setTimeout(resolve, 150 * attempt));
+    }
+  }
+
+  console.error("Failed to record publication after retries:", lastError);
+
+  if (params.scheduleRunId) {
+    await params.supabaseAdmin
+      .from("workflow_schedule_runs")
+      .update({
+        status: "needs_review",
+        failure_reason: "publication_record_failed",
+        next_retry_at: null,
+        locked_until: null,
+        ...(resolvedPlatformPostId ? { platform_post_id: resolvedPlatformPostId } : {}),
+        error_message: `Platform post succeeded (${resolvedPlatformPostId ?? "unknown_id"}), but recording publication failed after retries.`,
+      })
+      .eq("id", params.scheduleRunId);
+  }
+
+  await reportProjectIncident({
+    fingerprint: `publication-record-needs-review:${params.platform}:${resolvedPlatformPostId ?? "unknown"}`,
+    source: "watchdog_probe",
+    severity: "critical",
+    category: "publishing",
+    title: `Publication Audit Insert Failed (Needs Review) - ${params.platform}`,
+    summary: `Platform post succeeded (platform_post_id=${resolvedPlatformPostId ?? "none"}), but publications insert failed after retries. Do not requeue automatically.`,
+    recommendedAction: `Verify platform_post_id=${resolvedPlatformPostId ?? "none"} on ${params.platform} and reconcile public.publications manually without requeueing.`,
+    affectedRouteOrFeature: "/api/cron/scheduler",
+    affectedUserId: params.userId,
+  }).catch(() => {});
+
+  return { ok: false, attempts: 3, platformPostId: resolvedPlatformPostId, error: lastError };
+}
+async function insertRun(
+  supabaseAdmin: SupabaseClient,
+  run: ScheduleRunInsert
+) {
+  const { error } = await supabaseAdmin
+    .from("workflow_schedule_runs")
+    .insert(run);
+
+  if (error && !isDuplicatePublicationError(error)) {
+    console.error("Failed to insert workflow_schedule_run:", error);
+  }
+
+  if (run.status === "failed") {
+    const runRecord = run as unknown as Record<string, unknown>;
+    const platformName =
+      typeof runRecord.platform === "string" && runRecord.platform.trim()
+        ? runRecord.platform.trim()
+        : "Social";
+    const affectedUserId =
+      typeof runRecord.user_id === "string" && runRecord.user_id.trim()
+        ? runRecord.user_id.trim()
+        : null;
+    const errMsg =
+      typeof runRecord.error_message === "string" && runRecord.error_message.trim()
+        ? runRecord.error_message.trim()
+        : "Scheduled social post failed.";
+    const accountIdFromRun = typeof runRecord.account_id === "string" && runRecord.account_id.trim() ? runRecord.account_id.trim() : null;
+    const reasonCode = (typeof run.failure_reason === "string" && run.failure_reason) || classifyAccountFailureReason({ accountId: accountIdFromRun, errorMessage: errMsg });
+    const isMissing = reasonCode === "account_missing";
+    const isDisconnected = reasonCode === "account_disconnected" || /token|oauth|expired|reconnect|unauthorized|permission/i.test(errMsg);
+    await reportProjectIncident({
+      fingerprint: `scheduler-publish-failed:${reasonCode}:${platformName}:${errMsg.slice(0, 60)}`,
+      source: "watchdog_probe",
+      severity: isMissing || isDisconnected ? "warning" : "critical",
+      category: isDisconnected ? "oauth_token" : "publishing",
+      title: isMissing
+        ? `Scheduled ${platformName} Publish Failed (Account Missing)`
+        : isDisconnected
+        ? `Scheduled ${platformName} Publish Failed (Account Disconnected)`
+        : `Scheduled ${platformName} Publish Failed`,
+      summary: `[${reasonCode}] ${errMsg}`,
+      recommendedAction: isMissing
+        ? "Select and connect a valid social account for this workflow/post."
+        : isDisconnected
+        ? "Prompt user to reconnect their disconnected social account on /accounts."
+        : "Check media URL accessibility and platform publish API response.",
+      affectedRouteOrFeature: "/api/cron/scheduler",
+      affectedUserId,
+    }).catch(() => {});
+  }
+}
+
+
+
+
+
+
+==================== 3. FILE: app\api\cron\watchdog\route.ts ====================
+// Auth type: (b) cron secret via verifyCronSecret
+import { NextRequest, NextResponse } from "next/server";
+import { createClient } from "@supabase/supabase-js";
+import type { WatchdogIncidentDraft, WatchdogRunReport } from "@/lib/watchdog/types";
+import { sendWatchdogAlertEmail } from "@/lib/watchdog/mailer";
+import { enforceExpiredSubscriptions } from "@/lib/billing/ledger";
+import { resolveStaleRunningRow } from "@/lib/scheduler/reliability";
+
+export const dynamic = "force-dynamic";
+export const maxDuration = 60;
+
+const EMAIL_COOLDOWN_MS = 60 * 60 * 1000;
+
+function isAuthorized(req: NextRequest): boolean {
+  const secret = process.env.CRON_SECRET?.trim();
+  if (!secret) return false;
+  const auth = req.headers.get("authorization") || "";
+  return auth === `Bearer ${secret}`;
+}
+
+function getReadOnlyAdminClient() {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !serviceKey) return null;
+  return createClient(url, serviceKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+}
+
+async function runGeminiTriage(
+  incidents: WatchdogIncidentDraft[]
+): Promise<string | null> {
+  const geminiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!geminiKey || incidents.length === 0) return null;
+
+  const compactPayload = incidents.map((i) => ({
+    severity: i.severity,
+    category: i.category,
+    title: i.title,
+    summary: i.summary,
+    area: i.affectedRouteOrFeature,
+  }));
+
+  try {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent?key=${encodeURIComponent(
+        geminiKey
+      )}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [
+            {
+              role: "user",
+              parts: [
+                {
+                  text:
+                    "You are Postoll's read-only reliability analyst. Given these sanitized system health incidents, write a concise 3-bullet executive diagnosis and priority order for the developer. Do not invent data.\n\n" +
+                    JSON.stringify(compactPayload),
+                },
+              ],
+            },
+          ],
+          generationConfig: {
+            temperature: 0.2,
+            maxOutputTokens: 350,
+          },
+        }),
+      }
+    );
+
+    if (!res.ok) return null;
+    const json = await res.json();
+    return json?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+async function handleWatchdog(req: NextRequest) {
+  const startedAt = Date.now();
+  if (!isAuthorized(req)) {
+    return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+  }
+
+  const supabase = getReadOnlyAdminClient();
+  if (!supabase) {
+    return NextResponse.json(
+      { ok: false, error: "Supabase environment variables missing" },
+      { status: 500 }
+    );
+  }
+
+  const incidents: WatchdogIncidentDraft[] = [];
+  await enforceExpiredSubscriptions();
+  const checksRun: string[] = [];
+  const warnings: string[] = [];
+  const now = new Date();
+
+  checksRun.push("oauth_token_expiry");
+  try {
+    const in24h = new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString();
+    const { data: expiringAccounts, error } = await supabase
+      .from("accounts")
+      .select("id, platform, expires_at")
+      .not("expires_at", "is", null)
+      .lt("expires_at", in24h)
+      .limit(50);
+
+    if (error) {
+      warnings.push(`accounts check skipped: ${error.message}`);
+    } else if (expiringAccounts && expiringAccounts.length > 0) {
+      const platforms = Array.from(
+        new Set(expiringAccounts.map((a) => a.platform || "unknown"))
+      ).join(", ");
+      incidents.push({
+        fingerprint: `oauth_token:expiring_${platforms.replace(/\s+/g, "_")}`,
+        source: "watchdog_probe",
+        severity: "warning",
+        category: "oauth_token",
+        title: `${expiringAccounts.length} social account token(s) expired or expiring within 24h`,
+        summary: `Connected account tokens on (${platforms}) are expired or expiring within 24 hours, which can cause scheduled posts to fail.`,
+        recommendedAction:
+          "Verify automatic refresh token cron/logic or prompt affected users on /accounts to reconnect.",
+        affectedRouteOrFeature: "/accounts",
+      });
+    }
+  } catch (e) {
+    warnings.push(`oauth_token_expiry error: ${e instanceof Error ? e.message : "unknown"}`);
+  }
+
+  checksRun.push("overdue_scheduled_content");
+  try {
+    const twentyMinsAgo = new Date(now.getTime() - 20 * 60 * 1000).toISOString();
+    const { data: overdueRows, error } = await supabase
+      .from("content")
+      .select("id, status, schedule_status, scheduled_at")
+      .in("status", ["queued", "scheduled"])
+      .not("scheduled_at", "is", null)
+      .lt("scheduled_at", twentyMinsAgo)
+      .limit(50);
+
+    if (error) {
+      warnings.push(`content overdue check skipped: ${error.message}`);
+    } else if (overdueRows && overdueRows.length > 0) {
+      incidents.push({
+        fingerprint: "publishing:overdue_queued_content",
+        source: "watchdog_probe",
+        severity: "critical",
+        category: "publishing",
+        title: `${overdueRows.length} scheduled post(s) overdue by more than 20 minutes`,
+        summary: `Found ${overdueRows.length} content item(s) still in queued/scheduled state past their scheduled_at timestamp.`,
+        recommendedAction:
+          "Check external cron runner (cron-job.org / GitHub Actions) calling /api/cron/scheduler and inspect active workflow limits.",
+        affectedRouteOrFeature: "/api/cron/scheduler",
+      });
+    }
+  } catch (e) {
+    warnings.push(`overdue_scheduled_content error: ${e instanceof Error ? e.message : "unknown"}`);
+  }
+  checksRun.push("stale_running_locked_rows");
+  try {
+    const nowIso = now.toISOString();
+    const { data: stuckRuns, error: stuckErr } = await supabase
+      .from("workflow_schedule_runs")
+      .select("id, schedule_slot_id, workflow_id, content_id, platform_post_id, locked_until")
+      .eq("status", "running")
+      .not("locked_until", "is", null)
+      .lt("locked_until", nowIso)
+      .limit(50);
+
+    if (stuckErr) {
+      warnings.push(`stale_running_locked_rows check skipped: ${stuckErr.message}`);
+    } else if (stuckRuns && stuckRuns.length > 0) {
+      let needsReviewCount = 0;
+      let reconciledPublishedCount = 0;
+
+      for (const run of stuckRuns) {
+        let hasPublicationRecord = false;
+        if (run.content_id) {
+          const { data: pubRows } = await supabase
+            .from("publications")
+            .select("id")
+            .eq("content_id", run.content_id)
+            .limit(1);
+          hasPublicationRecord = Boolean(pubRows && pubRows.length > 0);
+        }
+
+        const decision = resolveStaleRunningRow({
+          id: String(run.id),
+          status: "running",
+          lockedUntilIso: run.locked_until ? String(run.locked_until) : null,
+          platformPostId: run.platform_post_id ? String(run.platform_post_id) : null,
+          hasPublicationRecord,
+          now,
+        });
+
+        if (decision.action === "mark_published") {
+          await supabase
+            .from("workflow_schedule_runs")
+            .update({ status: "published", locked_until: null })
+            .eq("id", run.id);
+          reconciledPublishedCount += 1;
+        } else if (decision.action === "mark_needs_review") {
+          await supabase
+            .from("workflow_schedule_runs")
+            .update({ status: "needs_review", locked_until: null })
+            .eq("id", run.id);
+          needsReviewCount += 1;
+        }
+      }
+
+      if (reconciledPublishedCount > 0) {
+        warnings.push(`reconciled ${reconciledPublishedCount} stale running row(s) with existing post/publication as published`);
+      }
+
+      if (needsReviewCount > 0) {
+        incidents.push({
+          fingerprint: "watchdog:stale_running_locked_rows_needs_review",
+          source: "watchdog_probe",
+          severity: "critical",
+          category: "publishing",
+          title: `${needsReviewCount} stuck running row(s) with expired lock marked needs_review`,
+          summary: `Found ${needsReviewCount} workflow_schedule_runs row(s) stuck in running past locked_until with no platform_post_id or publications record; marked needs_review.`,
+          recommendedAction:
+            "Inspect stuck workflow execution and manually retry or resolve rows in needs_review.",
+          affectedRouteOrFeature: "/api/cron/watchdog",
+        });
+      }
+    }
+  } catch (e) {
+    warnings.push(`stale_running_locked_rows error: ${e instanceof Error ? e.message : "unknown"}`);
+  }
+
+
+  checksRun.push("recent_failed_runs");
+  try {
+    const thirtyMinsAgo = new Date(now.getTime() - 30 * 60 * 1000).toISOString();
+    const { data: failedRuns, error } = await supabase
+      .from("workflow_schedule_runs")
+      .select("id, status, error_message, created_at")
+      .eq("status", "failed")
+      .gte("created_at", thirtyMinsAgo)
+      .limit(50);
+
+    if (error) {
+      warnings.push(`workflow_schedule_runs check skipped: ${error.message}`);
+    } else if (failedRuns && failedRuns.length > 0) {
+      incidents.push({
+        fingerprint: "publishing:recent_schedule_run_failures",
+        source: "watchdog_probe",
+        severity: "critical",
+        category: "publishing",
+        title: `${failedRuns.length} workflow schedule run(s) failed in the last 30 minutes`,
+        summary: `Recent scheduled publishing runs recorded status='failed'. Sample reason: ${
+          failedRuns[0]?.error_message || "No error message recorded"
+        }.`,
+        recommendedAction:
+          "Inspect workflow_schedule_runs error_message and verify platform API quotas and media formats.",
+        affectedRouteOrFeature: "/workflows",
+      });
+    }
+  } catch (e) {
+    warnings.push(`recent_failed_runs error: ${e instanceof Error ? e.message : "unknown"}`);
+  }
+
+  checksRun.push("public_route_health");
+  const baseUrl =
+    process.env.NEXT_PUBLIC_APP_URL?.replace(/\/$/, "") ||
+    (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : null);
+
+  if (baseUrl) {
+    for (const path of ["/", "/plans"]) {
+      try {
+        const routeRes = await fetch(`${baseUrl}${path}`, {
+          method: "HEAD",
+          cache: "no-store",
+        });
+        if (routeRes.status >= 500) {
+          incidents.push({
+            fingerprint: `frontend_route:http_${routeRes.status}_${path}`,
+            source: "watchdog_probe",
+            severity: "critical",
+            category: "frontend_route",
+            title: `Route ${path} returned HTTP ${routeRes.status}`,
+            summary: `Synthetic health check against ${baseUrl}${path} failed with HTTP ${routeRes.status}.`,
+            recommendedAction: `Check Vercel deployment logs for ${path}.`,
+            affectedRouteOrFeature: path,
+          });
+        }
+      } catch {
+        warnings.push(`Route probe skipped for ${path}`);
+      }
+    }
+  }
+
+  const aiTriageSummary = await runGeminiTriage(incidents);
+  let emailedCount = 0;
+
+  for (const incident of incidents) {
+    let shouldSendEmail = incident.severity !== "info";
+    let occurrenceCount = 1;
+
+    try {
+      const { data: existing, error: lookupErr } = await supabase
+        .from("watchdog_incidents")
+        .select("id, occurrence_count, email_sent_at, status")
+        .eq("fingerprint", incident.fingerprint)
+        .eq("status", "open")
+        .maybeSingle();
+
+      if (!lookupErr) {
+        if (existing) {
+          occurrenceCount = (existing.occurrence_count || 1) + 1;
+          const lastEmailed = existing.email_sent_at
+            ? new Date(existing.email_sent_at).getTime()
+            : 0;
+          shouldSendEmail =
+            incident.severity !== "info" &&
+            now.getTime() - lastEmailed > EMAIL_COOLDOWN_MS;
+
+          await supabase
+            .from("watchdog_incidents")
+            .update({
+              occurrence_count: occurrenceCount,
+              last_seen_at: now.toISOString(),
+              summary: incident.summary,
+              ...(shouldSendEmail ? { email_sent_at: now.toISOString() } : {}),
+            })
+            .eq("id", existing.id);
+        } else {
+          await supabase.from("watchdog_incidents").insert({
+            fingerprint: incident.fingerprint,
+            source: incident.source,
+            severity: incident.severity,
+            category: incident.category,
+            title: incident.title,
+            summary: incident.summary,
+            recommended_action: incident.recommendedAction,
+            affected_route_or_feature: incident.affectedRouteOrFeature || null,
+            affected_user_id: incident.affectedUserId || null,
+            occurrence_count: 1,
+            status: "open",
+            email_sent_at: shouldSendEmail ? now.toISOString() : null,
+            last_seen_at: now.toISOString(),
+          });
+        }
+      } else {
+        warnings.push(
+          `watchdog_incidents error: ${lookupErr.message}`
+        );
+      }
+    } catch {
+      warnings.push("watchdog_incidents persistence skipped.");
+    }
+
+    if (shouldSendEmail) {
+      const mailResult = await sendWatchdogAlertEmail(
+        aiTriageSummary
+          ? {
+              ...incident,
+              recommendedAction: `${incident.recommendedAction}\n\nAI Triage:\n${aiTriageSummary}`,
+            }
+          : incident,
+        { occurrenceCount }
+      );
+      if (mailResult.sent) {
+        emailedCount += 1;
+      } else if (mailResult.skippedReason) {
+        warnings.push(mailResult.skippedReason);
+      }
+    }
+  }
+
+  const heartbeatUrl = process.env.WATCHDOG_HEARTBEAT_URL?.trim();
+  if (heartbeatUrl) {
+    await fetch(heartbeatUrl, { method: "GET", cache: "no-store" }).catch(() => {});
+  }
+
+  const report: WatchdogRunReport = {
+    ok: true,
+    checkedAt: now.toISOString(),
+    durationMs: Date.now() - startedAt,
+    checksRun,
+    detectedCount: incidents.length,
+    emailedCount,
+    incidents,
+    aiTriageSummary,
+    warnings,
+  };
+
+  return NextResponse.json(report, { status: 200 });
+}
+
+export async function GET(req: NextRequest) {
+  return handleWatchdog(req);
+}
+
+export async function POST(req: NextRequest) {
+  return handleWatchdog(req);
+}
+==================== 3. FILE: lib\billing\credits.ts ====================
+import "server-only";
+
+import { NextResponse } from "next/server";
+import { createServiceRoleClient } from "@/lib/security/guards";
+
+export const CREDIT_COSTS = {
+  caption: 1,
+  storyboard: 2,
+  image: 3,
+  stillScene: 3,
+  voiceover: 2,
+  heroClip: 12,
+  videoClip8s: 12,
+} as const;
+
+export function estimateGeminiTextCostUsd(params: {
+  model: string;
+  inputTokens?: number;
+  outputTokens?: number;
+}): number {
+  const inTok = Math.max(0, Number(params.inputTokens ?? 0));
+  const outTok = Math.max(0, Number(params.outputTokens ?? 0));
+  const m = params.model.toLowerCase();
+
+  let inRate = 0.30;
+  let outRate = 2.50;
+  if (m.includes("pro")) {
+    inRate = 1.25;
+    outRate = 10.0;
+  } else if (m.includes("flash") && !m.includes("lite")) {
+    inRate = 0.30;
+    outRate = 2.50;
+  } else if (m.includes("lite")) {
+    inRate = 0.10;
+    outRate = 0.40;
+  }
+
+  return Number(((inTok * inRate + outTok * outRate) / 1_000_000).toFixed(6));
+}
+
+export async function logApiCost(params: {
+  userId: string;
+  provider: string;
+  endpoint: string;
+  estimatedCostUsd: number;
+  creditsCharged?: number;
+  status?: string;
+  metadata?: Record<string, unknown>;
+}): Promise<void> {
+  const adminDb = createServiceRoleClient();
+  if (!adminDb) return;
+  try {
+    await adminDb.from("api_usage_logs").insert({
+      user_id: params.userId,
+      provider: params.provider,
+      endpoint: params.endpoint,
+      status: params.status || "cost_recorded",
+      credits_charged: params.creditsCharged ?? 0,
+      estimated_cost_usd: params.estimatedCostUsd,
+      ...(params.metadata ? { metadata: params.metadata } : {}),
+    });
+  } catch {
+    // Non-blocking audit log insert
+  }
+}
+
+export async function grantCredits(params: {
+  userId: string;
+  amount: number;
+  ref: string;
+  reason: string;
+  note?: string;
+  jobId?: string | null;
+}): Promise<{ ok: boolean; idempotent?: boolean; balanceAfter?: number; error?: string }> {
+  const amount = Math.max(1, Math.round(params.amount));
+  const adminDb = createServiceRoleClient();
+  if (!adminDb) {
+    return { ok: false, error: "Database service unavailable for credit grant." };
+  }
+
+  const { data, error } = await adminDb.rpc("credit_apply_delta", {
+    p_user_id: params.userId,
+    p_type: "credit",
+    p_amount: amount,
+    p_ref: params.ref,
+    p_reason: params.reason,
+    p_job_id: params.jobId ?? null,
+    p_note: params.note ?? null,
+  });
+
+  if (error) {
+    return { ok: false, error: error.message };
+  }
+
+  const row = Array.isArray(data) ? data[0] : data;
+  if (!row || !row.ok) {
+    return {
+      ok: false,
+      idempotent: Boolean(row?.idempotent),
+      balanceAfter: typeof row?.balance_after === "number" ? row.balance_after : undefined,
+      error: row?.message || "Unable to grant credits",
+    };
+  }
+
+  return {
+    ok: true,
+    idempotent: Boolean(row.idempotent),
+    balanceAfter: Number(row.balance_after ?? 0),
+  };
+}
+
+export async function checkAndDeductCredits(params: {
+  userId: string;
+  cost: number;
+  endpoint: string;
+  ref?: string;
+  provider?: string;
+  model?: string;
+  inputTokens?: number;
+  outputTokens?: number;
+  estimatedCostUsd?: number;
+  metadata?: Record<string, unknown>;
+}): Promise<
+  | { ok: true; remainingCredits: number; ref: string }
+  | { ok: false; response: NextResponse }
+> {
+  const cost = Math.max(1, Math.round(params.cost));
+  const ref =
+    params.ref && params.ref.trim().length > 0
+      ? params.ref.trim()
+      : `debit:${params.userId}:${params.endpoint}:${Date.now()}:${Math.random().toString(36).slice(2, 10)}`;
+
+  const adminDb = createServiceRoleClient();
+  if (!adminDb) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        { error: "Database service unavailable for credit verification." },
+        { status: 500 }
+      ),
+    };
+  }
+
+  const { data, error } = await adminDb.rpc("credit_apply_delta", {
+    p_user_id: params.userId,
+    p_type: "debit",
+    p_amount: cost,
+    p_ref: ref,
+    p_reason: params.endpoint,
+    p_job_id: null,
+    p_note: params.metadata ? JSON.stringify(params.metadata).slice(0, 500) : null,
+  });
+
+  if (error) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        { error: "Unable to process credit deduction." },
+        { status: 500 }
+      ),
+    };
+  }
+
+  const row = Array.isArray(data) ? data[0] : data;
+  if (!row || !row.ok) {
+    const available = typeof row?.balance_after === "number" ? row.balance_after : 0;
+    return {
+      ok: false,
+      response: NextResponse.json(
+        {
+          error: `Insufficient AI credits (${available} available, ${cost} required). Please upgrade your plan or add credits.`,
+          creditsAvailable: available,
+          creditsRequired: cost,
+        },
+        { status: 402 }
+      ),
+    };
+  }
+
+  try {
+    await adminDb.from("api_usage_logs").insert({
+      user_id: params.userId,
+      provider: params.provider || "ai_studio",
+      endpoint: params.endpoint,
+      status: "success",
+      credits_charged: cost,
+      estimated_cost_usd: params.estimatedCostUsd ?? 0,
+      ...(params.metadata ? { metadata: params.metadata } : {}),
+    });
+  } catch {
+    // Non-blocking audit log insert
+  }
+
+  return { ok: true, remainingCredits: Number(row.balance_after ?? 0), ref };
+}
+
+export async function refundCredits(params: {
+  userId: string;
+  amount: number;
+  endpoint: string;
+  debitRef?: string;
+  refundRef?: string;
+  provider?: string;
+  reason?: string;
+}): Promise<void> {
+  const amount = Math.max(1, Math.round(params.amount));
+  const adminDb = createServiceRoleClient();
+  if (!adminDb) return;
+
+  const debitRef = params.debitRef?.trim() || `legacy:${params.userId}:${params.endpoint}`;
+  const refundRef = params.refundRef?.trim() || `refund:${debitRef}`;
+
+  const { data } = await adminDb.rpc("credit_refund_guarded", {
+    p_user_id: params.userId,
+    p_amount: amount,
+    p_debit_ref: debitRef,
+    p_refund_ref: refundRef,
+    p_reason: params.reason || `${params.endpoint}:refund`,
+    p_job_id: null,
+    p_note: params.reason ? params.reason.slice(0, 300) : null,
+  });
+
+  const row = Array.isArray(data) ? data[0] : data;
+  if (row?.ok) {
+    try {
+      await adminDb.from("api_usage_logs").insert({
+        user_id: params.userId,
+        provider: params.provider || "ai_studio",
+        endpoint: `${params.endpoint}:refund`,
+        status: "refunded",
+        credits_charged: -amount,
+        estimated_cost_usd: 0,
+        metadata: params.reason ? { reason: params.reason.slice(0, 300) } : {},
+      });
+    } catch {
+      // Non-blocking audit log insert
+    }
+  }
+}
+
+export async function withCredits<T>(
+  userId: string,
+  cost: number,
+  ref: string,
+  fn: () => Promise<T>,
+  options?: { endpoint?: string; provider?: string; note?: string }
+): Promise<
+  | { ok: true; data: T; remainingCredits: number }
+  | { ok: false; response: NextResponse }
+> {
+  const endpoint = options?.endpoint || "ai_route";
+  const deducted = await checkAndDeductCredits({
+    userId,
+    cost,
+    endpoint,
+    ref,
+    provider: options?.provider,
+    metadata: options?.note ? { note: options.note } : undefined,
+  });
+
+  if (!deducted.ok) {
+    return { ok: false, response: deducted.response };
+  }
+
+  try {
+    const result = await fn();
+    if (
+      result &&
+      typeof result === "object" &&
+      "success" in result &&
+      (result as { success?: unknown }).success === false
+    ) {
+      await refundCredits({
+        userId,
+        amount: cost,
+        endpoint,
+        debitRef: deducted.ref,
+        refundRef: `refund:${deducted.ref}`,
+        provider: options?.provider,
+        reason: "Operation returned success: false",
+      });
+      return {
+        ok: false,
+        response: NextResponse.json(
+          {
+            error:
+              "error" in result && typeof (result as { error?: unknown }).error === "string"
+                ? (result as { error: string }).error
+                : "Operation failed",
+          },
+          { status: 500 }
+        ),
+      };
+    }
+
+    return {
+      ok: true,
+      data: result,
+      remainingCredits: deducted.remainingCredits,
+    };
+  } catch (err) {
+    await refundCredits({
+      userId,
+      amount: cost,
+      endpoint,
+      debitRef: deducted.ref,
+      refundRef: `refund:${deducted.ref}`,
+      provider: options?.provider,
+      reason: err instanceof Error ? err.message : "Unhandled exception in withCredits",
+    });
+    throw err;
+  }
+}
+==================== 4. VITEST TESTS ====================
+describe("Scheduler reliability helpers (real functions, no DB)", () => {  --> touches real DB: No
+  it("retries failed publication insert without duplicating and never requeues on final failure", async () => {  --> touches real DB: No
+  it("multi-account selection chooses only the matching explicit account_id", () => {  --> touches real DB: No
+  it("handles timezone and DST boundaries across Asia/Calcutta, America/New_York, Europe/London, Australia/Lord_Howe", () => {  --> touches real DB: No
+  it("stale recovery never requeues a row that already has platform_post_id or a publication record", () => {  --> touches real DB: No
+describe("Step 3.4 plan, credits, and workflow lifecycle gates", () => {  --> touches real DB: No
+  it("allows active/trialing and past_due within 5-day grace, blocks after grace", () => {  --> touches real DB: No
+  it("blocks paused, expired/deleted workflows and checks whole-video credits up front", () => {  --> touches real DB: No
+describe("Step 3.5 ready/approved gate, missed run + evergreen opt-in, and fast-track retry", () => {  --> touches real DB: No
+  it("requires ready status and approved or autoApprove before publishing", () => {  --> touches real DB: No
+  it("reuses evergreen only when workflow enables it, and fast-tracks failed jobs inside retry window", () => {  --> touches real DB: No
+describe("Step 3.6 full-date rollover, IANA->UTC slot computation, and DST zones", () => {  --> touches real DB: No
+  it("compares full local calendar date rather than weekday-only rollover", () => {  --> touches real DB: No
+  it("computes slot UTC times across Asia/Calcutta, America/New_York, Europe/London, Australia/Lord_Howe including DST gap/overlap", () => {  --> touches real DB: No
+describe("Step 3.7 storage verification and no base64 media URLs", () => {  --> touches real DB: No
+  it("rejects base64 / data URLs and verifies object existence via storage list check", async () => {  --> touches real DB: No
+describe("Step 3.8 watchdog stale running lock recovery", () => {  --> touches real DB: No
+  it("reconciles as published if platform_post_id or publications record exists, else marks needs_review and raises incident", () => {  --> touches real DB: No
+describe("Step 3.9 per-account failure isolation and target outcome partitioning", () => {  --> touches real DB: No
+  it("isolates failing targets without discarding succeeding targets", () => {  --> touches real DB: No
+describe("Step 3.10 idempotent publishing and retry discipline", () => {  --> touches real DB: No
+  it("stops retrying on max attempts, auth errors, or duplicate/already-published errors", () => {  --> touches real DB: No
+==================== 6. GREP ENCRYPTION / GRAPH VERSION ====================
