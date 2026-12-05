@@ -1,3 +1,4 @@
+import { verifyCronSecret } from "@/lib/security/cron";
 import { isNonBase64MediaUrl, verifyStoredObjectExists } from "@/lib/scheduler/reliability";
 // Auth type: (a) user session via supabase.auth.getUser
 import { reportProjectIncident } from "@/lib/watchdog/reportIncident";
@@ -507,9 +508,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const cronSecret = process.env.CRON_SECRET;
-    const authHeader = req.headers.get("authorization");
-    const isCronAuthorized = Boolean(cronSecret && authHeader === `Bearer ${cronSecret}`);
+    const isCronAuthorized = verifyCronSecret(req);
     let sessionUserId: string | null = null;
 
     if (!isCronAuthorized) {
