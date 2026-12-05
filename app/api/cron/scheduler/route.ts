@@ -3,7 +3,7 @@ import { verifyCronSecret } from "@/lib/security/cron";
 import { reportProjectIncident } from "@/lib/watchdog/reportIncident";
 import { isCalendarPostDueWithFullDateRollover, isDuplicatePublicationError, partitionTargetOutcomes, selectEvergreenReuseItem, shouldRetryPublishAttempt } from "@/lib/scheduler/reliability";
 import { validateAllPlatformPublishInput } from "@/lib/meta/graphHardening";
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 import {
   createClient as createSupabaseClient,
   SupabaseClient,
@@ -513,7 +513,43 @@ export async function GET(request: Request) {
   return handleScheduler(request);
 }
 
+// cron-job.org waits at most 30s, but publishing to several platforms takes longer.
+// Authenticate, answer 202 immediately, and finish the real work in the background
+// (bounded by maxDuration). Use ?sync=1 to run in the foreground for manual testing.
 async function handleScheduler(request: Request) {
+  if (!(process.env.CRON_SECRET || "").trim()) {
+    return NextResponse.json(
+      { error: "CRON_SECRET is not configured on the server." },
+      { status: 500 }
+    );
+  }
+
+  if (!verifyCronSecret(request)) {
+    return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
+  }
+
+  let sync = false;
+  try {
+    sync = new URL(request.url).searchParams.get("sync") === "1";
+  } catch {
+    sync = false;
+  }
+  if (sync) {
+    return runScheduler(request);
+  }
+
+  after(async () => {
+    try {
+      await runScheduler(request);
+    } catch (error) {
+      console.error("SCHEDULER_BACKGROUND_FAILED", error);
+    }
+  });
+
+  return NextResponse.json({ accepted: true, mode: "background" }, { status: 202 });
+}
+
+async function runScheduler(request: Request) {
   if (!(process.env.CRON_SECRET || "").trim()) {
     return NextResponse.json(
       { error: "CRON_SECRET is not configured on the server." },
