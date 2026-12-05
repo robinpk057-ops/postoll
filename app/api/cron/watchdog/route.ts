@@ -128,26 +128,31 @@ async function handleWatchdog(req: NextRequest) {
     const in24h = new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString();
     const { data: expiringAccounts, error } = await supabase
       .from("accounts")
-      .select("id, platform, expires_at")
+      .select("id, platform, expires_at, refresh_token")
       .not("expires_at", "is", null)
       .lt("expires_at", in24h)
-      .limit(50);
+      .limit(200);
 
     if (error) {
       warnings.push(`accounts check skipped: ${error.message}`);
-    } else if (expiringAccounts && expiringAccounts.length > 0) {
+    } else if (
+      (expiringAccounts ?? []).filter((a) => !a.refresh_token).length > 0
+    ) {
+      // Access tokens expire often and are refreshed on demand at publish time.
+      // Only accounts with no refresh token can never recover without the user.
+      const needReconnect = (expiringAccounts ?? []).filter((a) => !a.refresh_token);
       const platforms = Array.from(
-        new Set(expiringAccounts.map((a) => a.platform || "unknown"))
+        new Set(needReconnect.map((a) => a.platform || "unknown"))
       ).join(", ");
       incidents.push({
         fingerprint: `oauth_token:expiring_${platforms.replace(/\s+/g, "_")}`,
         source: "watchdog_probe",
         severity: "warning",
         category: "oauth_token",
-        title: `${expiringAccounts.length} social account token(s) expired or expiring within 24h`,
-        summary: `Connected account tokens on (${platforms}) are expired or expiring within 24 hours, which can cause scheduled posts to fail.`,
+        title: `${needReconnect.length} social account(s) expired with no refresh token`,
+        summary: `Connected accounts on (${platforms}) have an expired login and no refresh token, so scheduled posts will fail until the user reconnects.`,
         recommendedAction:
-          "Verify automatic refresh token cron/logic or prompt affected users on /accounts to reconnect.",
+          "Ask the affected users to reconnect on /accounts.",
         affectedRouteOrFeature: "/accounts",
       });
     }
