@@ -1,3 +1,4 @@
+import { decryptTokenAes256Gcm as decryptStoredToken } from "@/lib/security/tokenCrypto";
 import { decryptTokenAes256Gcm, encryptTokenAes256Gcm, createOAuthStateToken, verifyOAuthStateToken, backfillEncryptedTokens } from "@/lib/security/tokenCrypto";
 void decryptTokenAes256Gcm; void encryptTokenAes256Gcm; void createOAuthStateToken; void verifyOAuthStateToken; void backfillEncryptedTokens;
 import { META_GRAPH_VERSION, getMetaGraphBaseUrl, pollMetaContainerStatus, persistContainerBeforePublish, streamMediaToMetaUpload, validateAllPlatformPublishInput } from "@/lib/meta/graphHardening";
@@ -268,7 +269,10 @@ export async function publishTikTokVideo(
       "Specified TikTok account or access token not found. Please reconnect TikTok on /accounts."
     );
   }
-  let accessToken = accountRow.access_token as string;
+  if (accountRow.refresh_token) {
+    accountRow.refresh_token = decryptStoredToken(String(accountRow.refresh_token));
+  }
+  let accessToken = decryptStoredToken(String(accountRow.access_token));
 
   // Proactively refresh if expires_at is past or within 5 minutes
   if (accountRow.expires_at) {
