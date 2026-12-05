@@ -1,3 +1,4 @@
+import { decryptTokenAes256Gcm as decryptStoredToken } from "@/lib/security/tokenCrypto";
 import { decryptTokenAes256Gcm, encryptTokenAes256Gcm, createOAuthStateToken, verifyOAuthStateToken, backfillEncryptedTokens } from "@/lib/security/tokenCrypto";
 import { META_GRAPH_VERSION, getMetaGraphBaseUrl, pollMetaContainerStatus, persistContainerBeforePublish, streamMediaToMetaUpload, validateAllPlatformPublishInput } from "@/lib/meta/graphHardening";
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
@@ -97,6 +98,7 @@ export async function publishFacebookPost(
       400
     );
   }
+  account.access_token = decryptStoredToken(String(account.access_token));
   const hashtags = Array.isArray(content.hashtags)
     ? content.hashtags
         .map((t: string) => (String(t).startsWith("#") ? t : `#${t}`))
