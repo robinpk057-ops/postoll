@@ -78,12 +78,22 @@ export default function UploadContentPage() {
         const fileName = `${Date.now()}-${Math.random().toString(36).substring(2)}.${fileExt}`;
         const filePath = `videos/${fileName}`;
 
-        const { error: storageError } = await supabase.storage
-          .from("workflow-media")
-          .upload(filePath, selectedFile, {
+        // Refresh the login token first: an expired token makes Supabase reject
+        // the upload ("exp" claim timestamp check failed), often after a long wait.
+        await supabase.auth.refreshSession().catch(() => null);
+
+        const uploadOnce = () =>
+          supabase.storage.from("workflow-media").upload(filePath, selectedFile, {
             cacheControl: "3600",
             upsert: false,
           });
+
+        let { error: storageError } = await uploadOnce();
+
+        if (storageError && /exp|jwt|token/i.test(storageError.message || "")) {
+          await supabase.auth.refreshSession().catch(() => null);
+          ({ error: storageError } = await uploadOnce());
+        }
 
         if (storageError) {
           throw new Error(
