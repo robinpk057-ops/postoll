@@ -1,3 +1,4 @@
+import { verifyCronSecret } from "@/lib/security/cron";
 // Auth type: (b) cron secret via verifyCronSecret
 import { dispatchApprovalEmail } from "@/lib/approval";
 import { reportProjectIncident } from "@/lib/watchdog/reportIncident";
@@ -25,11 +26,10 @@ function getNextSlotDate(dayOfWeek: number, postTime: string, now: Date): Date {
 }
 
 export async function GET(req: NextRequest) {
-  const cronSecret = process.env.CRON_SECRET;
-  const authHeader = req.headers.get("authorization");
-  if (!cronSecret || authHeader !== `Bearer ${cronSecret}`) {
+  if (!verifyCronSecret(req)) {
     return NextResponse.json({ error: "Unauthorized cron request" }, { status: 401 });
   }
+  const cronSecret = (process.env.CRON_SECRET || "").trim();
 
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
