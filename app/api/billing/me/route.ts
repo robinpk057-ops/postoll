@@ -1,14 +1,6 @@
 // Auth type: (a) user session via requireAuthenticatedUser
 import { NextRequest, NextResponse } from "next/server";
-import { z } from "zod";
 import { requireAuthenticatedUser } from "@/lib/api-guard";
-
-const addCreditsSchema = z
-  .object({
-    credits: z.number().int().min(1).max(10000),
-    note: z.string().trim().max(200).optional(),
-  })
-  .strict();
 
 export async function GET(req: NextRequest) {
   const auth = await requireAuthenticatedUser(req, {
@@ -76,38 +68,10 @@ export async function POST(req: NextRequest) {
   });
   if (!auth.ok) return auth.response;
 
-  const { user, supabase } = auth;
-  const rawBody: unknown = await req.json().catch(() => null);
-  const parsed = addCreditsSchema.safeParse(rawBody);
-  if (!parsed.success) {
-    return NextResponse.json(
-      { error: "Enter a valid whole number of credits between 1 and 10,000." },
-      { status: 400 }
-    );
-  }
-
-  const creditsToAdd = parsed.data.credits;
-  const note = parsed.data.note || "Credit bundle purchase";
-
-  const { data: rows, error: rpcErr } = await supabase.rpc("add_credits", {
-    p_user_id: user.id,
-    p_amount: creditsToAdd,
-    p_reason: "purchase",
-    p_note: note,
-  });
-
-  const result = Array.isArray(rows) ? rows[0] : rows;
-  if (rpcErr || !result?.ok) {
-    console.error("billing/me add_credits error:", rpcErr || result);
-    return NextResponse.json(
-      { error: "Failed to add credits." },
-      { status: 500 }
-    );
-  }
-
-  return NextResponse.json({
-    ok: true,
-    credits: result.balance_after,
-    added: creditsToAdd,
-  });
+  // SECURITY: credits may only be added by a verified payment (Stripe webhook) or a
+  // server-side grant. This endpoint previously let any logged-in user add free credits.
+  return NextResponse.json(
+    { error: "Credit purchases are not available yet." },
+    { status: 403 }
+  );
 }

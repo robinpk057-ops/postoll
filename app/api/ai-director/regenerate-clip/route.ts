@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { GoogleGenAI } from "@google/genai";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
+import { createClient as createSupabaseJsClient } from "@supabase/supabase-js";
 import { checkRateLimit, getClientIp } from "@/lib/security";
 import {
   assertGeminiResponseSafe,
@@ -19,6 +20,16 @@ const regenerateClipSchema = z
     durationSeconds: z.number().int().min(1).max(60).optional().default(10),
   })
   .strict();
+
+/** Credit functions are locked to the service role, so they must run via the server's own client. */
+function getCreditAdminClient() {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !key) throw new Error("Server is missing Supabase service configuration.");
+  return createSupabaseJsClient(url, key, {
+    auth: { autoRefreshToken: false, persistSession: false },
+  });
+}
 
 export async function POST(req: NextRequest) {
   let supabase: Awaited<ReturnType<typeof createClient>> | null = null;
@@ -73,7 +84,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Generation job not found" }, { status: 404 });
     }
 
-    const { data: deductRows, error: deductErr } = await supabase.rpc("deduct_credits", {
+    const { data: deductRows, error: deductErr } = await getCreditAdminClient().rpc("deduct_credits", {
       p_user_id: user.id,
       p_amount: 1,
       p_reason: "clip_regeneration",
@@ -165,7 +176,7 @@ Return JSON with { "visualPrompt": string, "narration": string, "clipNotes": str
   } catch (err) {
     console.error("regenerate-clip error:", err);
     if (supabase && jobId && chargedClip) {
-      await supabase.rpc("refund_job_credits", {
+      await getCreditAdminClient().rpc("refund_job_credits", {
         p_job_id: jobId,
         p_note: "Refund after clip regeneration error",
       });
