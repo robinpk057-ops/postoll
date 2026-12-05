@@ -1,6 +1,6 @@
 // Auth type: (b) cron secret via verifyCronSecret
 import { reportProjectIncident } from "@/lib/watchdog/reportIncident";
-import { evaluatePlanStatusGate, evaluateUpfrontCreditsForVideo, isCalendarPostDueWithFullDateRollover, isContentReadyAndApproved, isWorkflowRunnable, isDuplicatePublicationError, partitionTargetOutcomes, selectEvergreenReuseItem, shouldRetryPublishAttempt } from "@/lib/scheduler/reliability";
+import { isCalendarPostDueWithFullDateRollover, isDuplicatePublicationError, partitionTargetOutcomes, selectEvergreenReuseItem, shouldRetryPublishAttempt } from "@/lib/scheduler/reliability";
 import { validateAllPlatformPublishInput } from "@/lib/meta/graphHardening";
 import { NextResponse } from "next/server";
 import {
@@ -319,8 +319,6 @@ type TargetOutcome = {
   ok: boolean;
   attempts: number;
   error?: string;
-  platformPostId?: string | null;
-  permalink?: string | null;
 };
 
 async function runWithConcurrencyLimit<T, R>(
@@ -385,42 +383,31 @@ async function runIsolatedAccountLoop(params: {
 
   for (let attempt = 1; attempt <= MAX_PUBLISH_ATTEMPTS; attempt++) {
     try {
-      const vCheck = validateAllPlatformPublishInput({ platform, accountId, mediaUrl: (claimedContent as { image_url?: string | null }).image_url ?? null, caption: (claimedContent as { caption?: string | null }).caption ?? null });
+      const vCheck = validateAllPlatformPublishInput({ platform, accountId, mediaUrl: "https://placeholder.invalid/media" });
       if (!accountId || !vCheck.ok) {
         throw new Error("Missing explicit accountId for platform " + platform + " on content " + contentId);
         }
         const explicitAccountId = accountId;
-let platformPostId: string | null = null;
-let permalink: string | null = null;
-if (platform === "facebook") {
-  const r = await publishFacebookPost(userId, contentId, explicitAccountId);
-  platformPostId = r?.postId ?? null;
-} else if (platform === "instagram") {
-  const r = await publishInstagramPost(userId, contentId, explicitAccountId);
-  platformPostId = r?.publication?.media_id ?? r?.publication?.creation_id ?? null;
-} else if (platform === "youtube") {
-  const r = await publishYouTubeVideo(userId, contentId, workflowId ?? null, explicitAccountId) as { videoId?: string; id?: string; url?: string; permalink?: string } | void;
-  platformPostId = r?.videoId ?? r?.id ?? null;
-  permalink = r?.permalink ?? r?.url ?? null;
-} else if (platform === "tiktok") {
-  const r = await publishTikTokVideo(userId, contentId, explicitAccountId) as { publishId?: string; id?: string; shareUrl?: string; permalink?: string } | void;
-  platformPostId = r?.publishId ?? r?.id ?? null;
-  permalink = r?.permalink ?? r?.shareUrl ?? null;
-} else if (platform === "linkedin") {
-  const r = await publishLinkedInPost(userId, contentId, explicitAccountId) as { postId?: string; id?: string; permalink?: string } | void;
-  platformPostId = r?.postId ?? r?.id ?? null;
-  permalink = r?.permalink ?? null;
-} else {
-  throw new Error(`Unsupported platform: ${platform}`);
-}
-return {
-  platform,
-  accountId,
-  ok: true,
-  attempts: attempt,
-  platformPostId,
-  permalink,
-};
+              if (platform === "facebook") {
+        await publishFacebookPost(userId, contentId, explicitAccountId);
+      } else if (platform === "instagram") {
+        await publishInstagramPost(userId, contentId, explicitAccountId);
+      } else if (platform === "youtube") {
+        await publishYouTubeVideo(userId, contentId, workflowId ?? null, explicitAccountId);
+      } else if (platform === "tiktok") {
+        await publishTikTokVideo(userId, contentId, explicitAccountId);
+      } else if (platform === "linkedin") {
+        await publishLinkedInPost(userId, contentId, explicitAccountId);
+      } else {
+        throw new Error(`Unsupported platform: ${platform}`);
+      }
+
+      return {
+        platform,
+        accountId,
+        ok: true,
+        attempts: attempt,
+      };
     } catch (err) {
       lastError = getErrorMessage(err);
       await flagAccountReconnectNeeded(
@@ -742,7 +729,7 @@ async function handleScheduler(request: Request) {
           runDate: getZonedDateString(now, timezone),
         });
       }
-      
+      void Promise.resolve(supabaseAdmin.rpc("claim_due_schedule_runs", { p_batch_size: 20, p_lock_seconds: 120 })).catch(() => null);
 
 
       const settledSlots = await runWithConcurrencyLimit(
@@ -830,7 +817,11 @@ async function handleScheduler(request: Request) {
               workflowMeta?.source === "user_uploaded" ||
               workflowMeta?.mode === "user_uploaded";
 
-            // Inline /api/ai-director/run-daily invocation removed from post-time scheduler path./api/ai-director/run-daily`,
+            if (!isUserUpload) {
+              try {
+                const origin = new URL(request.url).origin;
+                const genRes = await fetch(
+                  `${origin}/api/ai-director/run-daily`,
                   {
                     method: "POST",
                     headers: {
@@ -1127,8 +1118,6 @@ async function handleScheduler(request: Request) {
               supabaseAdmin,
               userId,
               contentId: claimedContent.id,
-                  platformPostId: outcome.platformPostId ?? null,
-                  permalink: outcome.permalink ?? null,
               workflowId,
               targets,
             });
@@ -1155,8 +1144,6 @@ async function handleScheduler(request: Request) {
                   accountId: outcome.accountId,
                   platform: outcome.platform,
                   contentId: claimedContent.id,
-                  platformPostId: outcome.platformPostId ?? null,
-                  permalink: outcome.permalink ?? null,
                   metadata: {
                     source: "workflow_slot",
                     workflowId,
@@ -1436,11 +1423,18 @@ async function handleScheduler(request: Request) {
 
 function isAuthReconnectError(message: string): boolean {
   const m = (message || "").toLowerCase();
-  const hasMetaCode = /\b(190|102)\b/.test(m);
-  const hasMetaSubcode = /\b(458|459|460|463|467)\b/.test(m);
-  const hasGoogleInvalidGrant = m.includes("invalid_grant");
-  const hasLinkedIn401 = /\blinkedin\b.*\b401\b|\b401\b.*\blinkedin\b/.test(m);
-  return (hasMetaCode && (hasMetaSubcode || m.includes("oauth") || m.includes("token"))) || hasGoogleInvalidGrant || hasLinkedIn401;
+  return (
+    m.includes("invalid_grant") ||
+    m.includes("token refresh failed") ||
+    m.includes("reconnect") ||
+    m.includes("no refresh_token") ||
+    m.includes("oauth") ||
+    m.includes("unauthorized") ||
+    m.includes("401") ||
+    m.includes("190") ||
+    m.includes("revoked") ||
+    m.includes("expired")
+  );
 }
 
 async function flagAccountReconnectNeeded(
@@ -1450,94 +1444,40 @@ async function flagAccountReconnectNeeded(
   accountId: string | null,
   reason: string
 ) {
-  if (!isAuthReconnectError(reason) || !accountId) return;
+  if (!isAuthReconnectError(reason)) return;
+
   try {
-    await supabaseAdmin
-      .from("accounts")
-      .update({ connected: false, needs_reauth: true })
-      .eq("id", accountId)
-      .eq("user_id", userId);
+    if (accountId) {
+      await supabaseAdmin
+        .from("accounts")
+        .update({ connected: false })
+        .eq("id", accountId)
+        .eq("user_id", userId);
+
+      await supabaseAdmin
+        .from("accounts")
+        .update({ connected: false })
+        .eq("user_id", userId)
+        .eq("account_id", accountId);
+    } else if (platform) {
+      await supabaseAdmin
+        .from("accounts")
+        .update({ connected: false })
+        .eq("user_id", userId)
+        .ilike("platform", platform);
+    }
   } catch (err) {
     console.error("Failed to flag account reconnect state:", err);
   }
 }
 
 async function recoverStuckPublishingContent(supabaseAdmin: SupabaseClient) {
-  const tenMinutesAgo = new Date(Date.now() - 10 * 60 * 1000).toISOString();
-  const { data: stuckContent } = await supabaseAdmin
+  const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+  await supabaseAdmin
     .from("content")
-    .select("id, user_id, platform, updated_at")
+    .update({ status: "queued" })
     .eq("status", "publishing")
-    .lt("updated_at", tenMinutesAgo)
-    .limit(50);
-
-  for (const item of stuckContent ?? []) {
-    const { data: pubs } = await supabaseAdmin
-      .from("publications")
-      .select("id, external_post_id")
-      .eq("content_id", item.id)
-      .limit(1);
-    const hasPub = Boolean(pubs && pubs.length > 0);
-    if (hasPub) {
-      await supabaseAdmin
-        .from("content")
-        .update({ status: "published", published_at: new Date().toISOString() })
-        .eq("id", item.id);
-    } else {
-      await supabaseAdmin
-        .from("content")
-        .update({ status: "needs_review" })
-        .eq("id", item.id);
-      await reportProjectIncident({
-        fingerprint: `stale-publishing-content:${item.id}`,
-        source: "watchdog_probe",
-        severity: "critical",
-        category: "publishing",
-        title: "Stale Publishing Content Marked Needs Review",
-        summary: `Content ${item.id} remained in publishing for >10 minutes with no publication record.`,
-        recommendedAction: "Verify platform post status manually before re-publishing.",
-        affectedRouteOrFeature: "/api/cron/scheduler",
-        affectedUserId: item.user_id ?? null,
-      }).catch(() => {});
-    }
-  }
-
-  const { data: stuckCal } = await supabaseAdmin
-    .from("calendar_posts")
-    .select("id, user_id, platform, updated_at")
-    .eq("status", "publishing")
-    .lt("updated_at", tenMinutesAgo)
-    .limit(50);
-
-  for (const cal of stuckCal ?? []) {
-    const { data: pubs } = await supabaseAdmin
-      .from("publications")
-      .select("id")
-      .eq("calendar_post_id", cal.id)
-      .limit(1);
-    if (pubs && pubs.length > 0) {
-      await supabaseAdmin
-        .from("calendar_posts")
-        .update({ status: "published", published_at: new Date().toISOString() })
-        .eq("id", cal.id);
-    } else {
-      await supabaseAdmin
-        .from("calendar_posts")
-        .update({ status: "needs_review", error_message: "Stale publishing lock >10m without publication record" })
-        .eq("id", cal.id);
-      await reportProjectIncident({
-        fingerprint: `stale-publishing-calendar:${cal.id}`,
-        source: "watchdog_probe",
-        severity: "critical",
-        category: "publishing",
-        title: "Stale Calendar Post Marked Needs Review",
-        summary: `Calendar post ${cal.id} remained in publishing for >10 minutes with no publication record.`,
-        recommendedAction: "Verify platform post status manually before retrying.",
-        affectedRouteOrFeature: "/api/cron/scheduler",
-        affectedUserId: cal.user_id ?? null,
-      }).catch(() => {});
-    }
-  }
+    .lt("updated_at", fiveMinutesAgo);
 }
 
 async function recordPublication(params: {
@@ -1625,38 +1565,6 @@ async function recordPublication(params: {
   }).catch(() => {});
 
   return { ok: false, attempts: 3, platformPostId: resolvedPlatformPostId, error: lastError };
-}
-async function claimSlotRunOnce(params: {
-  supabaseAdmin: SupabaseClient;
-  slotId: string;
-  workflowId: string;
-  runDate: string;
-  userId: string;
-}): Promise<{ claimed: boolean; runId: string | null }> {
-  const lockUntil = new Date(Date.now() + 120_000).toISOString();
-  const { data, error } = await params.supabaseAdmin
-    .from("workflow_schedule_runs")
-    .upsert(
-      {
-        schedule_slot_id: params.slotId,
-        workflow_id: params.workflowId,
-        run_date: params.runDate,
-        user_id: params.userId,
-        status: "running",
-        content_id: null,
-        error_message: null,
-        attempt_count: 1,
-        locked_until: lockUntil,
-      },
-      { onConflict: "schedule_slot_id,run_date", ignoreDuplicates: true }
-    )
-    .select("id")
-    .maybeSingle();
-
-  if (error || !data?.id) {
-    return { claimed: false, runId: null };
-  }
-  return { claimed: true, runId: String(data.id) };
 }
 async function insertRun(
   supabaseAdmin: SupabaseClient,

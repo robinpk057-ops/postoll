@@ -1,4 +1,4 @@
-export const META_GRAPH_VERSION = (process.env.META_GRAPH_VERSION || "v25.0").trim() || "v25.0";
+export const META_GRAPH_VERSION = (process.env.META_GRAPH_VERSION || "v21.0").trim() || "v21.0";
 
 export function getMetaGraphBaseUrl(version: string = META_GRAPH_VERSION): string {
   const cleanVer = version.replace(/^\/+|\/+$/g, "");
@@ -49,8 +49,8 @@ export async function pollMetaContainerStatus(params: {
   fetcher?: typeof fetch;
 }): Promise<{ ready: boolean; statusCode: string }> {
   const fetcher = params.fetcher ?? fetch;
-  const maxAttempts = params.maxAttempts ?? 60;
-  const intervalMs = params.intervalMs ?? 5000;
+  const maxAttempts = params.maxAttempts ?? 12;
+  const intervalMs = params.intervalMs ?? 2500;
   const baseUrl = getMetaGraphBaseUrl();
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -194,17 +194,24 @@ export async function handleNeedsReauthAccount(params: {
     .update({ connected: false, needs_reauth: true })
     .eq("id", params.accountId);
 
-  await params.supabaseAdmin
+  const { data: waRows } = await params.supabaseAdmin
     .from("workflow_accounts")
-    .update({ enabled: false })
+    .select("workflow_id")
     .eq("account_id", params.accountId);
+
+  const wfIds = Array.from(new Set((waRows ?? []).map((r: { workflow_id: string }) => r.workflow_id).filter(Boolean)));
+  if (wfIds.length > 0) {
+    await params.supabaseAdmin
+      .from("workflow_schedule_slots")
+      .update({ enabled: false })
+      .in("workflow_id", wfIds);
+  }
 
   if (params.sendEmail) {
     await params.sendEmail(
       params.userId,
       "Action Required: Reconnect your social account",
-      `Your social account (${params.accountId}) requires reconnection (${params.reason}). Only targets/slots for this account were disabled until reconnected.`
+      `Your social account (${params.accountId}) requires reconnection (${params.reason}). Affected schedule slots have been paused until reconnected.`
     ).catch(() => {});
   }
-}
 }
