@@ -21,3 +21,11 @@ jobs:
       - run: npm run audit:routes
       - run: npm test
       - run: npm run build
+        env:
+          # Placeholder values only, so the build can load modules. These are not real credentials.
+          NEXT_PUBLIC_SUPABASE_URL: https://placeholder.supabase.co
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: placeholder-anon-key
+          NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: placeholder-publishable-key
+          SUPABASE_SERVICE_ROLE_KEY: placeholder-service-role-key
+          CRON_SECRET: placeholder-cron-secret
+          NEXT_PUBLIC_APP_URL: https://example.com
