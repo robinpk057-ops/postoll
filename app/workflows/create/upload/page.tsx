@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import AppShell from "../../../AppShell";
 import { useWorkflow } from "../context";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 
 export default function UploadContentPage() {
@@ -16,6 +16,21 @@ export default function UploadContentPage() {
   const [aiError, setAiError] = useState("");
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState("");
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+
+  useEffect(() => {
+    if (!uploading) {
+      setElapsedSeconds(0);
+      return;
+    }
+    const startedAt = Date.now();
+    const timer = setInterval(() => {
+      setElapsedSeconds(Math.floor((Date.now() - startedAt) / 1000));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [uploading]);
+
+  const MAX_UPLOAD_MB = 50;
 
   const selectedFile = workflow.uploadFiles?.[0] ?? null;
 
@@ -37,6 +52,16 @@ export default function UploadContentPage() {
 
   async function continueNext() {
     if (!canContinue || uploading || !selectedFile) {
+      return;
+    }
+
+    if (
+      typeof selectedFile !== "string" &&
+      selectedFile.size > MAX_UPLOAD_MB * 1024 * 1024
+    ) {
+      setUploadError(
+        `This file is ${(selectedFile.size / 1024 / 1024).toFixed(1)} MB. The maximum is ${MAX_UPLOAD_MB} MB. Please choose a smaller or shorter file.`
+      );
       return;
     }
 
@@ -316,6 +341,12 @@ export default function UploadContentPage() {
             </div>
           </div>
 
+          {uploading && (
+            <div className="rounded-xl border p-4 text-sm" style={{ borderColor: "var(--border)", color: "var(--muted)" }}>
+              Uploading your file. Large videos can take a minute or two on slower connections. Please keep this page open.
+            </div>
+          )}
+
           {uploadError && (
             <div className="rounded-xl border border-destructive/20 bg-destructive/10 p-4 text-sm text-destructive">
               {uploadError}
@@ -350,7 +381,9 @@ export default function UploadContentPage() {
                 color: "#fff",
               }}
             >
-              {uploading ? "Uploading…" : "Continue to Schedule →"}
+              {uploading
+                ? `Uploading… ${Math.floor(elapsedSeconds / 60)}:${String(elapsedSeconds % 60).padStart(2, "0")}`
+                : "Continue to Schedule →"}
             </button>
           </div>
         </div>
