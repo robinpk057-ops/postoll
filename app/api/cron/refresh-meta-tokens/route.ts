@@ -37,7 +37,7 @@ export async function GET(req: NextRequest) {
         const nextExpiry = new Date(Date.now() + expiresInSec * 1000).toISOString();
         await supabaseAdmin
           .from("accounts")
-          .update({ access_token: encryptTokenAes256Gcm(nextToken), expires_at: nextExpiry, needs_reauth: false })
+          .update({ access_token: nextToken, expires_at: nextExpiry, needs_reauth: false })
           .eq("id", accountId);
       },
       markNeedsReauth: async (accountId, reason) => {
