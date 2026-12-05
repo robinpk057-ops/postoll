@@ -1,3 +1,4 @@
+import { decryptTokenAes256Gcm as decryptStoredToken } from "@/lib/security/tokenCrypto";
 import { decryptTokenAes256Gcm, encryptTokenAes256Gcm, createOAuthStateToken, verifyOAuthStateToken, backfillEncryptedTokens } from "@/lib/security/tokenCrypto";
 void decryptTokenAes256Gcm; void encryptTokenAes256Gcm; void createOAuthStateToken; void verifyOAuthStateToken; void backfillEncryptedTokens;
 import { META_GRAPH_VERSION, getMetaGraphBaseUrl, pollMetaContainerStatus, persistContainerBeforePublish, streamMediaToMetaUpload, validateAllPlatformPublishInput } from "@/lib/meta/graphHardening";
@@ -86,7 +87,7 @@ async function getValidAccessToken(
     forceRefresh = false
 ) {
     if (!forceRefresh && account.access_token) {
-        return account.access_token;
+        return decryptStoredToken(account.access_token);
     }
 
     if (!account.refresh_token) {
