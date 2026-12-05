@@ -239,7 +239,11 @@ function isWorkflowExpired(
 - ================================================================
  */
 
-type ScheduleFailureReason = "account_missing" | "account_disconnected" | "publish_error";
+type ScheduleFailureReason =
+  | "account_missing"
+  | "account_disconnected"
+  | "publish_error"
+  | "partial_failure";
 
 type ScheduleRunInsert = {
   schedule_slot_id: string;
@@ -826,6 +830,7 @@ async function runScheduler(request: Request) {
               .select("id, type, status")
               .eq("workflow_id", workflowId)
               .eq("status", "queued")
+              .not("image_url", "is", null)
               .order("created_at", { ascending: true })
               .limit(1)
               .maybeSingle();
@@ -894,6 +899,7 @@ async function runScheduler(request: Request) {
                     .select("id, type, status")
                     .eq("workflow_id", workflowId)
                     .eq("status", "queued")
+                    .not("image_url", "is", null)
                     .order("created_at", { ascending: true })
                     .limit(1)
                     .maybeSingle();
@@ -1160,7 +1166,30 @@ async function runScheduler(request: Request) {
               });
               throw new Error(missingMsg);
             }
-            const targets: PublishTarget[] = accounts;
+            // Skip accounts the user has disconnected; record why instead of failing the whole run.
+            const { data: accountStates } = await supabaseAdmin
+              .from("accounts")
+              .select("id, connected")
+              .in("id", accounts.map((acc) => acc.account_id as string));
+            const disconnectedIds = new Set(
+              (accountStates ?? [])
+                .filter((row: { id: string; connected: boolean | null }) => row.connected === false)
+                .map((row: { id: string }) => row.id)
+            );
+            const skippedTargets: PublishTarget[] = accounts.filter((acc) =>
+              disconnectedIds.has(acc.account_id as string)
+            );
+            const targets: PublishTarget[] = accounts.filter(
+              (acc) => !disconnectedIds.has(acc.account_id as string)
+            );
+            if (targets.length === 0) {
+              throw new Error(
+                "All accounts for this workflow are disconnected. Reconnect them on /accounts."
+              );
+            }
+            const skippedNotes = skippedTargets.map(
+              (acc) => `${acc.platform}[${acc.account_id}]: skipped, account disconnected (reconnect on /accounts)`
+            );
 
             const batch = await publishAcrossTargetsIsolated({
               supabaseAdmin,
@@ -1210,9 +1239,11 @@ async function runScheduler(request: Request) {
               run_date: runDate,
               status: "success",
               content_id: claimedContent.id,
+              failure_reason:
+                batch.failedCount > 0 || skippedNotes.length > 0 ? "partial_failure" : null,
               error_message:
-                batch.failedCount > 0
-                  ? `Partial (${batch.succeededCount}/${targets.length}): ${batch.errors.join(" | ")}`
+                batch.failedCount > 0 || skippedNotes.length > 0
+                  ? `Partial (${batch.succeededCount}/${targets.length + skippedNotes.length}): ${[...batch.errors, ...skippedNotes].join(" | ")}`
                   : null,
             });
 
