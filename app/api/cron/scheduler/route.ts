@@ -10,6 +10,7 @@ import {
 } from "@supabase/supabase-js";
 import { getPlanConfig } from "@/lib/plans";
 import { claimSlotRun } from "@/lib/scheduler/claimRun";
+import { extractExternalPostId } from "@/lib/scheduler/postResult";
 
 import {
   publishInstagramPost,
@@ -321,6 +322,7 @@ type TargetOutcome = {
   ok: boolean;
   attempts: number;
   error?: string;
+  externalPostId?: string | null;
 };
 
 async function runWithConcurrencyLimit<T, R>(
@@ -382,6 +384,7 @@ async function runIsolatedAccountLoop(params: {
   const platform = (target.platform || "").trim().toLowerCase();
   const accountId = target.account_id ?? null;
   let lastError = "Publish failed";
+  let publishResult: unknown = null;
 
   for (let attempt = 1; attempt <= MAX_PUBLISH_ATTEMPTS; attempt++) {
     try {
@@ -391,15 +394,15 @@ async function runIsolatedAccountLoop(params: {
         }
         const explicitAccountId = accountId;
               if (platform === "facebook") {
-        await publishFacebookPost(userId, contentId, explicitAccountId);
+        publishResult = await publishFacebookPost(userId, contentId, explicitAccountId);
       } else if (platform === "instagram") {
-        await publishInstagramPost(userId, contentId, explicitAccountId);
+        publishResult = await publishInstagramPost(userId, contentId, explicitAccountId);
       } else if (platform === "youtube") {
-        await publishYouTubeVideo(userId, contentId, workflowId ?? null, explicitAccountId);
+        publishResult = await publishYouTubeVideo(userId, contentId, workflowId ?? null, explicitAccountId);
       } else if (platform === "tiktok") {
-        await publishTikTokVideo(userId, contentId, explicitAccountId);
+        publishResult = await publishTikTokVideo(userId, contentId, explicitAccountId);
       } else if (platform === "linkedin") {
-        await publishLinkedInPost(userId, contentId, explicitAccountId);
+        publishResult = await publishLinkedInPost(userId, contentId, explicitAccountId);
       } else {
         throw new Error(`Unsupported platform: ${platform}`);
       }
@@ -409,6 +412,7 @@ async function runIsolatedAccountLoop(params: {
         accountId,
         ok: true,
         attempts: attempt,
+        externalPostId: extractExternalPostId(platform, publishResult),
       };
     } catch (err) {
       lastError = getErrorMessage(err);
@@ -1151,6 +1155,8 @@ async function handleScheduler(request: Request) {
                   accountId: outcome.accountId,
                   platform: outcome.platform,
                   contentId: claimedContent.id,
+                  scheduleRunId: claimedRunId,
+                  externalPostId: outcome.externalPostId ?? null,
                   metadata: {
                     source: "workflow_slot",
                     workflowId,
