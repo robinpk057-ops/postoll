@@ -1,3 +1,4 @@
+// Auth type: (e) PUBLIC_ROUTE minimal liveness response, no secrets
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 

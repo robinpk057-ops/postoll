@@ -1,3 +1,4 @@
+// Auth type: (b) cron secret via verifyCronSecret
 import { decryptTokenAes256Gcm, encryptTokenAes256Gcm } from "@/lib/security/tokenCrypto";
 import { verifyCronSecret } from "@/lib/security/cron";
 import { NextRequest, NextResponse } from "next/server";

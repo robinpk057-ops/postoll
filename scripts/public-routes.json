@@ -1,4 +1,5 @@
 [
   "app/api/incidents/report/route.ts",
-  "app/api/app-banner/route.ts"
+  "app/api/app-banner/route.ts",
+  "app/api/health/route.ts"
 ]
