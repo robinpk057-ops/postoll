@@ -5,6 +5,7 @@ import type { WatchdogIncidentDraft, WatchdogRunReport } from "@/lib/watchdog/ty
 import { sendWatchdogAlertEmail } from "@/lib/watchdog/mailer";
 import { enforceExpiredSubscriptions } from "@/lib/billing/ledger";
 import { resolveStaleRunningRow } from "@/lib/scheduler/reliability";
+import { verifyCronSecret } from "@/lib/security/cron";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -12,10 +13,7 @@ export const maxDuration = 60;
 const EMAIL_COOLDOWN_MS = 60 * 60 * 1000;
 
 function isAuthorized(req: NextRequest): boolean {
-  const secret = process.env.CRON_SECRET?.trim();
-  if (!secret) return false;
-  const auth = req.headers.get("authorization") || "";
-  return auth === `Bearer ${secret}`;
+  return verifyCronSecret(req);
 }
 
 function getReadOnlyAdminClient() {
