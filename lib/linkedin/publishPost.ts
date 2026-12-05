@@ -1,3 +1,4 @@
+import { decryptTokenAes256Gcm as decryptStoredToken } from "@/lib/security/tokenCrypto";
 import { decryptTokenAes256Gcm, encryptTokenAes256Gcm, createOAuthStateToken, verifyOAuthStateToken, backfillEncryptedTokens } from "@/lib/security/tokenCrypto";
 void decryptTokenAes256Gcm; void encryptTokenAes256Gcm; void createOAuthStateToken; void verifyOAuthStateToken; void backfillEncryptedTokens;
 import { META_GRAPH_VERSION, getMetaGraphBaseUrl, pollMetaContainerStatus, persistContainerBeforePublish, streamMediaToMetaUpload, validateAllPlatformPublishInput } from "@/lib/meta/graphHardening";
@@ -144,6 +145,10 @@ export async function publishLinkedInPost(
       "Specified LinkedIn account was not found or has no access token.",
       400
     );
+  }
+  account.access_token = decryptStoredToken(String(account.access_token));
+  if (account.refresh_token) {
+    account.refresh_token = decryptStoredToken(String(account.refresh_token));
   }
   const activeAccessToken = await refreshLinkedInTokenIfNeeded(supabase, account);
   account.access_token = activeAccessToken;
