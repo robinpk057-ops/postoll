@@ -1,4 +1,5 @@
 // Auth type: (b) cron secret via verifyCronSecret
+import { verifyCronSecret } from "@/lib/security/cron";
 import { reportProjectIncident } from "@/lib/watchdog/reportIncident";
 import { isCalendarPostDueWithFullDateRollover, isDuplicatePublicationError, partitionTargetOutcomes, selectEvergreenReuseItem, shouldRetryPublishAttempt } from "@/lib/scheduler/reliability";
 import { validateAllPlatformPublishInput } from "@/lib/meta/graphHardening";
@@ -507,18 +508,14 @@ export async function GET(request: Request) {
 }
 
 async function handleScheduler(request: Request) {
-  const cronSecret = process.env.CRON_SECRET;
-
-  if (!cronSecret) {
+  if (!(process.env.CRON_SECRET || "").trim()) {
     return NextResponse.json(
       { error: "CRON_SECRET is not configured on the server." },
       { status: 500 }
     );
   }
 
-  const authHeader = request.headers.get("authorization");
-
-  if (authHeader !== `Bearer ${cronSecret}`) {
+  if (!verifyCronSecret(request)) {
     return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
   }
 
@@ -826,7 +823,7 @@ async function handleScheduler(request: Request) {
                     method: "POST",
                     headers: {
                       "Content-Type": "application/json",
-                      Authorization: `Bearer ${cronSecret}`,
+                      Authorization: `Bearer ${(process.env.CRON_SECRET || "").trim()}`,
                     },
                     body: JSON.stringify({ workflowId, runDate }),
                   }
