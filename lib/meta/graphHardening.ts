@@ -206,30 +206,3 @@ export async function handleNeedsReauthAccount(params: {
       `Your social account (${params.accountId}) requires reconnection (${params.reason}). Only targets/slots for this account were disabled until reconnected.`
     ).catch(() => {});
   }
-}): Promise<void> {
-  await params.supabaseAdmin
-    .from("accounts")
-    .update({ connected: false, needs_reauth: true })
-    .eq("id", params.accountId);
-
-  const { data: waRows } = await params.supabaseAdmin
-    .from("workflow_accounts")
-    .select("workflow_id")
-    .eq("account_id", params.accountId);
-
-  const wfIds = Array.from(new Set((waRows ?? []).map((r: { workflow_id: string }) => r.workflow_id).filter(Boolean)));
-  if (wfIds.length > 0) {
-    await params.supabaseAdmin
-      .from("workflow_schedule_slots")
-      .update({ enabled: false })
-      .in("workflow_id", wfIds);
-  }
-
-  if (params.sendEmail) {
-    await params.sendEmail(
-      params.userId,
-      "Action Required: Reconnect your social account",
-      `Your social account (${params.accountId}) requires reconnection (${params.reason}). Affected schedule slots have been paused until reconnected.`
-    ).catch(() => {});
-  }
-}
