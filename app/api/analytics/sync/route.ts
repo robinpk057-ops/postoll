@@ -1,4 +1,7 @@
-﻿import { NextRequest, NextResponse } from "next/server";
+import { decryptTokenAes256Gcm as decryptStoredToken } from "@/lib/security/tokenCrypto";
+import { verifyCronSecret } from "@/lib/security/cron";
+// Auth type: (a) user session via supabase.auth.getUser
+import { NextRequest, NextResponse } from "next/server";
 import { createClient as createServiceClient } from "@supabase/supabase-js";
 import { createClient as createSessionClient } from "@/lib/supabase/server";
 import { getPlanConfig } from "@/lib/plans";
@@ -24,9 +27,7 @@ async function handleAnalyticsSync(req: NextRequest) {
       );
     }
 
-    const cronSecret = process.env.CRON_SECRET;
-    const authHeader = req.headers.get("authorization");
-    const isCron = Boolean(cronSecret && authHeader === `Bearer ${cronSecret}`);
+    const isCron = verifyCronSecret(req);
 
     let targetUserId: string | null = null;
     if (!isCron) {
@@ -118,7 +119,7 @@ async function handleAnalyticsSync(req: NextRequest) {
       const key = `${acc.user_id}:${String(acc.platform).toLowerCase()}`;
       if (!accountByUserPlatform.has(key) && acc.access_token) {
         accountByUserPlatform.set(key, {
-          access_token: acc.access_token,
+          access_token: decryptStoredToken(String(acc.access_token)),
           account_id: acc.account_id,
         });
       }

@@ -1,9 +1,20 @@
+// Auth type: (a) user session via requireAuthenticatedUser
 import { NextRequest, NextResponse } from "next/server";
 import Stripe from "stripe";
+import { z } from "zod";
 import { requireAuthenticatedUser } from "@/lib/api-guard";
 import { isSameOrigin, createServiceRoleClient } from "@/lib/security/guards";
-import { PLAN_CONFIGS, type PlanTier } from "@/lib/plans";
+import { PLAN_CONFIGS } from "@/lib/plans";
 import { getStripePriceId, type BillingCycle } from "@/lib/billing/ledger";
+
+const validPlanKeys = Object.keys(PLAN_CONFIGS) as [string, ...string[]];
+
+const checkoutSchema = z
+  .object({
+    planTier: z.string().trim().min(1).max(64),
+    billingCycle: z.enum(["monthly", "yearly"]).optional().default("monthly"),
+  })
+  .strict();
 
 function getStripe(): Stripe | null {
   const key = process.env.STRIPE_SECRET_KEY?.trim();
@@ -26,26 +37,29 @@ export async function POST(req: NextRequest) {
   const stripe = getStripe();
   if (!stripe) {
     return NextResponse.json(
-      { error: "Stripe billing is not configured yet (missing STRIPE_SECRET_KEY)." },
+      { error: "Stripe billing is not configured yet." },
       { status: 503 }
     );
   }
 
-  const body = await req.json().catch(() => ({}));
-  const planTier = String(body?.planTier || "").trim() as PlanTier;
-  const billingCycle: BillingCycle =
-    body?.billingCycle === "yearly" ? "yearly" : "monthly";
+  const rawBody: unknown = await req.json().catch(() => null);
+  const parsed = checkoutSchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return NextResponse.json({ error: "Invalid checkout request." }, { status: 400 });
+  }
 
-  if (!(planTier in PLAN_CONFIGS)) {
+  const planTier = parsed.data.planTier;
+  const billingCycle: BillingCycle = parsed.data.billingCycle;
+
+  if (!validPlanKeys.includes(planTier)) {
     return NextResponse.json({ error: "Invalid plan tier." }, { status: 400 });
   }
 
-  const priceId = getStripePriceId(planTier, billingCycle);
+  // Always resolve price server-side from allowlisted plan + cycle; never trust client price IDs.
+  const priceId = getStripePriceId(planTier as keyof typeof PLAN_CONFIGS, billingCycle);
   if (!priceId) {
     return NextResponse.json(
-      {
-        error: `Stripe price ID not configured for ${planTier} (${billingCycle}).`,
-      },
+      { error: "Stripe price ID not configured for selected plan." },
       { status: 503 }
     );
   }

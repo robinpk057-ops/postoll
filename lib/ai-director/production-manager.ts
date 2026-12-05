@@ -1,4 +1,5 @@
-﻿import { GoogleGenAI } from "@google/genai";
+import { safeFetch, getAllowedMediaHosts } from "@/lib/security/safeFetch";
+import { GoogleGenAI } from "@google/genai";
 
 export interface ManagedScene {
   sceneNumber: number;
@@ -307,10 +308,10 @@ export async function alignNextSceneToRenderedClip(params: {
   }
 
   try {
-    const imgRes = await fetch(previousFrameUrl);
-    if (!imgRes.ok) return nextScene;
-    const mimeType = (imgRes.headers.get("content-type") || "image/png").split(";")[0];
-    const base64Data = Buffer.from(await imgRes.arrayBuffer()).toString("base64");
+    const imgRes = await safeFetch(previousFrameUrl, { allowedHosts: getAllowedMediaHosts(), maxBytes: 20 * 1024 * 1024, timeoutMs: 15_000 });
+    if (!imgRes.response.ok) return nextScene;
+    const mimeType = (imgRes.response.headers.get("content-type") || "image/png").split(";")[0];
+    const base64Data = imgRes.buffer.toString("base64");
 
     const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
     const resp = await ai.models.generateContent({

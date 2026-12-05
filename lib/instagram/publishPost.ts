@@ -1,3 +1,7 @@
+import { decryptTokenAes256Gcm as decryptStoredToken } from "@/lib/security/tokenCrypto";
+import { decryptTokenAes256Gcm, encryptTokenAes256Gcm, createOAuthStateToken, verifyOAuthStateToken, backfillEncryptedTokens } from "@/lib/security/tokenCrypto";
+import { META_GRAPH_VERSION, getMetaGraphBaseUrl, pollMetaContainerStatus, persistContainerBeforePublish, streamMediaToMetaUpload, validateAllPlatformPublishInput } from "@/lib/meta/graphHardening";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 
 const INSTAGRAM_GRAPH_URL = "https://graph.instagram.com";
@@ -41,9 +45,8 @@ export class PublishPostError extends Error {
 - ================================================================
  */
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function refreshInstagramTokenIfPossible(
-  supabaseAdmin: any,
+  supabaseAdmin: SupabaseClient,
   account: {
     id: string;
     access_token: string;
@@ -84,9 +87,8 @@ async function refreshInstagramTokenIfPossible(
   return account.access_token;
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function markInstagramDisconnectedIfAuthError(
-  supabaseAdmin: any,
+  supabaseAdmin: SupabaseClient,
   accountId: string,
   errorData: unknown,
   fallbackMessage: string
@@ -115,7 +117,7 @@ function isVideoMediaUrl(url: string): boolean {
 - WAIT FOR CONTAINER TO FINISH PROCESSING
 - ================================================================
  *
-- Instagram creates the media container asynchronously — right
+- Instagram creates the media container asynchronously â€” right
 - after POST /{ig-user-id}/media returns a creation_id, the
 - actual image or video may still be downloading/processing on
 - Instagram's side. Calling media_publish before that finishes
@@ -189,7 +191,8 @@ async function waitForContainerReady(
 
 export async function publishInstagramPost(
   userId: string,
-  contentId: string
+  contentId: string,
+  accountId: string
 ): Promise<PublishPostResult> {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -221,19 +224,7 @@ export async function publishInstagramPost(
 
   const { data: content, error: contentError } = await supabaseAdmin
     .from("content")
-    .select(
-      `
-      id,
-      user_id,
-      workflow_id,
-      type,
-      platform,
-      image_url,
-      caption,
-      hashtags,
-      status
-    `
-    )
+    .select("id, user_id, workflow_id, type, image_url, caption, hashtags, status")
     .eq("id", contentId)
     .eq("user_id", userId)
     .maybeSingle();
@@ -288,96 +279,45 @@ export async function publishInstagramPost(
 
   const caption = captionParts.join("\n\n");
 
-  let account: {
-    id: string;
-    platform: string;
-    account_id: string;
-    account_name: string;
-    access_token: string;
-    connected: boolean;
-  } | null = null;
-
-  if (content.workflow_id) {
-    const { data: linked, error: linkedError } = await supabaseAdmin
-      .from("workflow_accounts")
-      .select(
-        `
-        account_id,
-        accounts (
-          id,
-          platform,
-          account_id,
-          account_name,
-          access_token,
-          connected
-        )
-      `
-      )
-      .eq("workflow_id", content.workflow_id)
-      .eq("platform", "instagram")
-      .limit(1)
-      .maybeSingle();
-
-    if (linkedError) {
-      console.warn(
-        "workflow_accounts lookup failed, falling back:",
-        linkedError.message
-      );
-    } else if (linked?.accounts) {
-      const acc = Array.isArray(linked.accounts)
-        ? linked.accounts[0]
-        : linked.accounts;
-
-      if (acc && acc.connected && acc.access_token) {
-        account = acc;
-      }
-    }
+  if (!accountId || !accountId.trim()) {
+    throw new PublishPostError(
+      "Explicit accountId is required to publish to Instagram.",
+      400
+    );
   }
 
-  if (!account) {
-    const { data: fallback, error: accountError } = await supabaseAdmin
-      .from("accounts")
-      .select(
-        `
-        id,
-        platform,
-        account_id,
-        account_name,
-        access_token,
-        connected
-      `
-      )
-      .eq("user_id", userId)
-      .eq("platform", "instagram")
-      .eq("connected", true)
-      .limit(1)
-      .maybeSingle();
+  const { data: account, error: accountError } = await supabaseAdmin
+    .from("accounts")
+    .select("id, platform, account_id, account_name, access_token, connected")
+      
+    
+    .eq("id", accountId.trim())
+    .eq("user_id", userId)
+    .eq("platform", "instagram")
+    .eq("connected", true)
+    .maybeSingle();
 
-    if (accountError) {
-      throw new PublishPostError(
-        accountError.message ||
-          "Unable to load the connected Instagram account.",
-        500,
-        accountError
-      );
-    }
-
-    account = fallback;
+  if (accountError) {
+    throw new PublishPostError(
+      accountError.message || "Unable to load the specified Instagram account.",
+      500,
+      accountError
+    );
   }
 
   if (!account) {
     throw new PublishPostError(
-      "No connected Instagram account was found for this workflow.",
+      "Specified Instagram account was not found or is disconnected.",
       404
     );
   }
-
   if (!account.access_token) {
     throw new PublishPostError(
       "The connected Instagram account does not have an access token.",
       400
     );
   }
+  account.access_token = decryptStoredToken(String(account.access_token));
 
   const activeAccessToken = await refreshInstagramTokenIfPossible(
     supabaseAdmin,
@@ -498,4 +438,5 @@ export async function publishInstagramPost(
     },
   };
 }
+
 

@@ -1,4 +1,7 @@
-﻿import { NextRequest, NextResponse } from "next/server";
+// Auth type: (a) user session (admin-only via verifyAdminRequest)
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import { checkRateLimit, getClientIp } from "@/lib/security";
 import { isSameOrigin, verifyAdminRequest } from "@/lib/security/guards";
 import {
   loadNotificationSettings,
@@ -9,7 +12,18 @@ import { reportProjectIncident } from "@/lib/watchdog/reportIncident";
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+const notificationSettingsSchema = z.record(z.string(), z.unknown());
+
+export async function GET(req: NextRequest) {
+  const ip = getClientIp(req.headers);
+  const rl = await checkRateLimit(`admin-notif-get:${ip}`, 60, 60_000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: "Too many requests. Please slow down." },
+      { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
+    );
+  }
+
   const auth = await verifyAdminRequest();
   if (!auth.ok) {
     return NextResponse.json({ error: auth.error }, { status: auth.status });
@@ -22,13 +36,30 @@ export async function PUT(req: NextRequest) {
   if (!isSameOrigin(req)) {
     return NextResponse.json({ error: "Invalid request origin" }, { status: 403 });
   }
+  const ip = getClientIp(req.headers);
+  const rl = await checkRateLimit(`admin-notif-put:${ip}`, 30, 60_000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: "Too many requests. Please slow down." },
+      { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
+    );
+  }
+
   const auth = await verifyAdminRequest();
   if (!auth.ok) {
     return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
 
-  const body = await req.json().catch(() => null);
-  const normalized = normalizeNotificationSettings(body);
+  const rawBody: unknown = await req.json().catch(() => null);
+  const parsed = notificationSettingsSchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: "Invalid notification settings payload" },
+      { status: 400 }
+    );
+  }
+
+  const normalized = normalizeNotificationSettings(parsed.data);
   const saved = await saveNotificationSettings(normalized);
   if (!saved.ok) {
     return NextResponse.json(
@@ -43,6 +74,15 @@ export async function POST(req: NextRequest) {
   if (!isSameOrigin(req)) {
     return NextResponse.json({ error: "Invalid request origin" }, { status: 403 });
   }
+  const ip = getClientIp(req.headers);
+  const rl = await checkRateLimit(`admin-notif-test:${ip}`, 15, 60_000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: "Too many requests. Please slow down." },
+      { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
+    );
+  }
+
   const auth = await verifyAdminRequest();
   if (!auth.ok) {
     return NextResponse.json({ error: auth.error }, { status: auth.status });
@@ -65,4 +105,3 @@ export async function POST(req: NextRequest) {
 
   return NextResponse.json(result);
 }
-

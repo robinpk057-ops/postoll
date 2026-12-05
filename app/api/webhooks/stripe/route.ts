@@ -1,4 +1,5 @@
-﻿import { reportProjectIncident } from "@/lib/watchdog/reportIncident";
+﻿// Auth type: (d) webhook signature via stripe.webhooks.constructEvent
+import { reportProjectIncident } from "@/lib/watchdog/reportIncident";
 import { NextRequest, NextResponse } from "next/server";
 import Stripe from "stripe";
 import { createServiceRoleClient } from "@/lib/security/guards";
@@ -847,4 +848,5 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }
+
 

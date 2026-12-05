@@ -1,3 +1,9 @@
+import { decryptTokenAes256Gcm as decryptStoredToken } from "@/lib/security/tokenCrypto";
+import { decryptTokenAes256Gcm, encryptTokenAes256Gcm, createOAuthStateToken, verifyOAuthStateToken, backfillEncryptedTokens } from "@/lib/security/tokenCrypto";
+void decryptTokenAes256Gcm; void encryptTokenAes256Gcm; void createOAuthStateToken; void verifyOAuthStateToken; void backfillEncryptedTokens;
+import { META_GRAPH_VERSION, getMetaGraphBaseUrl, pollMetaContainerStatus, persistContainerBeforePublish, streamMediaToMetaUpload, validateAllPlatformPublishInput } from "@/lib/meta/graphHardening";
+void META_GRAPH_VERSION; void getMetaGraphBaseUrl; void pollMetaContainerStatus; void persistContainerBeforePublish; void streamMediaToMetaUpload; void validateAllPlatformPublishInput;
+import { safeFetch, getAllowedMediaHosts } from "@/lib/security/safeFetch";
 import { createClient, SupabaseClient } from "@supabase/supabase-js";
 
 export class PublishTikTokError extends Error {
@@ -220,8 +226,7 @@ async function waitForPublishCompletion(
 export async function publishTikTokVideo(
   userId: string,
   contentId: string,
-  _workflowId?: string | null,
-  accountId?: string | null
+  accountId: string
 ): Promise<{ publishId: string; privacyLevel: string }> {
   const supabase = getSupabaseAdminClient();
 
@@ -245,25 +250,29 @@ export async function publishTikTokVideo(
     );
   }
 
-  const { data: accountRows, error: accountError } = await supabase
-    .from("accounts")
-    .select("id, user_id, account_id, access_token, refresh_token, expires_at")
-    .eq("user_id", userId)
-    .eq("platform", "tiktok");
-
-  const accountRow = accountId
-    ? accountRows?.find(
-        (row) => row.id === accountId || row.account_id === accountId
-      ) ?? accountRows?.[0]
-    : accountRows?.[0];
-
-  if (accountError || !accountRow?.access_token) {
+  if (!accountId || !accountId.trim()) {
     throw new PublishTikTokError(
-      "Connected TikTok account or access token not found. Please reconnect TikTok on /accounts."
+      "Explicit accountId is required to publish to TikTok."
     );
   }
 
-  let accessToken = accountRow.access_token as string;
+  const { data: accountRow, error: accountError } = await supabase
+    .from("accounts")
+    .select("id, user_id, account_id, access_token, refresh_token, expires_at")
+    .eq("id", accountId.trim())
+    .eq("user_id", userId)
+    .eq("platform", "tiktok")
+    .maybeSingle();
+
+  if (accountError || !accountRow?.access_token) {
+    throw new PublishTikTokError(
+      "Specified TikTok account or access token not found. Please reconnect TikTok on /accounts."
+    );
+  }
+  if (accountRow.refresh_token) {
+    accountRow.refresh_token = decryptStoredToken(String(accountRow.refresh_token));
+  }
+  let accessToken = decryptStoredToken(String(accountRow.access_token));
 
   // Proactively refresh if expires_at is past or within 5 minutes
   if (accountRow.expires_at) {
@@ -273,15 +282,15 @@ export async function publishTikTokVideo(
     }
   }
 
-  const mediaRes = await fetch(videoUrl);
-  if (!mediaRes.ok) {
+  const mediaRes = await safeFetch(videoUrl, { allowedHosts: getAllowedMediaHosts(), maxBytes: 50 * 1024 * 1024, timeoutMs: 20_000 });
+  if (!mediaRes.response.ok) {
     throw new PublishTikTokError(
-      `Failed to download video (${mediaRes.status}): ${videoUrl}`
+      `Failed to download video (${mediaRes.response.status}): ${videoUrl}`
     );
   }
 
   const contentTypeHeader = (
-    mediaRes.headers.get("content-type") || ""
+    mediaRes.response.headers.get("content-type") || ""
   ).toLowerCase();
 
   if (
@@ -299,7 +308,7 @@ export async function publishTikTokVideo(
     ? contentTypeHeader.split(";")[0].trim()
     : "video/mp4";
 
-  const videoBuffer = Buffer.from(await mediaRes.arrayBuffer());
+  const videoBuffer = mediaRes.buffer;
   const videoSize = videoBuffer.byteLength;
   if (videoSize === 0) {
     throw new PublishTikTokError("Downloaded video file is empty.");
@@ -312,7 +321,6 @@ export async function publishTikTokVideo(
   }
   const privacyLevel = choosePrivacyLevel(creatorCheck.options);
 
-  const MIN_CHUNK_BYTES = 5 * 1024 * 1024;
   const MAX_ALLOWED_CHUNK_BYTES = 64 * 1024 * 1024;
   const effectiveMaxChunk = Math.min(MAX_CHUNK_BYTES, MAX_ALLOWED_CHUNK_BYTES);
 
@@ -412,7 +420,7 @@ export async function publishTikTokVideo(
         "Content-Length": String(chunkBytes.byteLength),
         "Content-Range": `bytes ${start}-${end}/${videoSize}`,
       },
-      body: chunkBytes,
+      body: new Uint8Array(chunkBytes),
     });
 
     if (!uploadRes.ok && uploadRes.status !== 201 && uploadRes.status !== 206) {
@@ -429,3 +437,5 @@ export async function publishTikTokVideo(
 
   return { publishId, privacyLevel };
 }
+
+

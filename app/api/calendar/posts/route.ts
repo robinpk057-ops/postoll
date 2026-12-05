@@ -1,5 +1,8 @@
+// Auth type: (a) user session via supabase.auth.getUser
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
+import { checkRateLimit, getClientIp } from "@/lib/security";
 
 const BLOCKED_PLATFORMS = new Set(["x", "twitter"]);
 const PUBLISHED_STATUSES = new Set([
@@ -8,6 +11,30 @@ const PUBLISHED_STATUSES = new Set([
   "completed",
   "success",
 ]);
+
+const calendarCreateSchema = z
+  .object({
+    scheduled_date: z.string().trim().min(1).max(32),
+    scheduled_time: z.string().trim().min(1).max(32),
+    timezone: z.string().trim().max(64).optional(),
+    media_url: z.string().trim().min(1).max(2048),
+    thumbnail_url: z.string().trim().max(2048).nullable().optional(),
+    caption: z.string().max(4000).nullable().optional(),
+    account_id: z.string().trim().max(128).nullable().optional(),
+    platform: z.string().trim().max(64).optional(),
+  })
+  .strict();
+
+const calendarPatchSchema = z
+  .object({
+    id: z.string().trim().min(1).max(128),
+    scheduled_date: z.string().trim().min(1).max(32),
+    scheduled_time: z.string().trim().min(1).max(32),
+    timezone: z.string().trim().max(64).optional(),
+    media_url: z.string().trim().max(2048).optional(),
+    caption: z.string().max(4000).nullable().optional(),
+  })
+  .strict();
 
 function isPublishedStatus(status: string | null | undefined): boolean {
   return PUBLISHED_STATUSES.has((status || "").trim().toLowerCase());
@@ -71,8 +98,17 @@ function normalizeTimeStr(raw: string): string {
   return `${hh}:${mm}:${ss}`;
 }
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
+    const ip = getClientIp(req.headers);
+    const rl = await checkRateLimit(`calendar-posts-get:${ip}`, 90, 60_000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: "Too many requests. Please slow down." },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
+      );
+    }
+
     const supabase = await createClient();
     const {
       data: { user },
@@ -111,7 +147,7 @@ export async function GET() {
 
     if (error) {
       console.error("calendar GET error:", error);
-      return NextResponse.json({ error: error.message }, { status: 500 });
+      return NextResponse.json({ error: "Failed to load calendar posts" }, { status: 500 });
     }
 
     const enriched = (data ?? []).map((row) => {
@@ -133,6 +169,15 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
+    const ip = getClientIp(req.headers);
+    const rl = await checkRateLimit(`calendar-posts-post:${ip}`, 40, 60_000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: "Too many requests. Please slow down." },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
+      );
+    }
+
     const supabase = await createClient();
     const {
       data: { user },
@@ -143,7 +188,15 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const body = await req.json();
+    const rawBody: unknown = await req.json().catch(() => null);
+    const parsed = calendarCreateSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: "scheduled_date, scheduled_time and media_url are required" },
+        { status: 400 }
+      );
+    }
+
     const {
       scheduled_date,
       scheduled_time,
@@ -153,16 +206,9 @@ export async function POST(req: NextRequest) {
       caption,
       account_id,
       platform,
-    } = body;
+    } = parsed.data;
 
-    if (!scheduled_date || !scheduled_time || !media_url) {
-      return NextResponse.json(
-        { error: "scheduled_date, scheduled_time and media_url are required" },
-        { status: 400 }
-      );
-    }
-
-    let resolvedAccountId: string | null = account_id || null;
+    const resolvedAccountId: string | null = account_id || null;
     let resolvedPlatform: string = (platform || "").toLowerCase();
     let resolvedAccountName: string | null = null;
 
@@ -192,28 +238,11 @@ export async function POST(req: NextRequest) {
       resolvedPlatform = accPlatform || resolvedPlatform || "instagram";
       resolvedAccountName = selectedAcc.account_name ?? null;
     } else {
-      const { data: fallbackAcc } = await supabase
-        .from("accounts")
-        .select("id, platform, account_name, connected")
-        .eq("user_id", user.id)
-        .eq("connected", true);
-
-      const eligible = (fallbackAcc || []).find(
-        (a) => !BLOCKED_PLATFORMS.has((a.platform || "").toLowerCase())
+      return NextResponse.json(
+        { error: "Explicit account_id is required to schedule a calendar post." },
+        { status: 400 }
       );
-
-      if (!eligible) {
-        return NextResponse.json(
-          { error: "Connect an eligible social account first." },
-          { status: 400 }
-        );
-      }
-
-      resolvedAccountId = eligible.id;
-      resolvedPlatform = (eligible.platform || "instagram").toLowerCase();
-      resolvedAccountName = eligible.account_name ?? null;
     }
-
     const effectiveTz = timezone || "UTC";
     const normalizedRequestedTime = normalizeTimeStr(scheduled_time);
     const nowInTz = getNowInTimeZone(effectiveTz);
@@ -248,7 +277,7 @@ export async function POST(req: NextRequest) {
 
     if (error) {
       console.error("calendar POST error:", error);
-      return NextResponse.json({ error: error.message }, { status: 500 });
+      return NextResponse.json({ error: "Failed to schedule post" }, { status: 500 });
     }
 
     return NextResponse.json({
@@ -266,6 +295,15 @@ export async function POST(req: NextRequest) {
 
 export async function PATCH(req: NextRequest) {
   try {
+    const ip = getClientIp(req.headers);
+    const rl = await checkRateLimit(`calendar-posts-patch:${ip}`, 40, 60_000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: "Too many requests. Please slow down." },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
+      );
+    }
+
     const supabase = await createClient();
     const {
       data: { user },
@@ -276,7 +314,15 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const body = await req.json();
+    const rawBody: unknown = await req.json().catch(() => null);
+    const parsed = calendarPatchSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: "id, scheduled_date, and scheduled_time are required" },
+        { status: 400 }
+      );
+    }
+
     const {
       id,
       scheduled_date,
@@ -284,14 +330,7 @@ export async function PATCH(req: NextRequest) {
       timezone,
       media_url,
       caption,
-    } = body;
-
-    if (!id || !scheduled_date || !scheduled_time) {
-      return NextResponse.json(
-        { error: "id, scheduled_date, and scheduled_time are required" },
-        { status: 400 }
-      );
-    }
+    } = parsed.data;
 
     const { data: existing, error: fetchErr } = await supabase
       .from("calendar_posts")
@@ -301,7 +340,8 @@ export async function PATCH(req: NextRequest) {
       .maybeSingle();
 
     if (fetchErr) {
-      return NextResponse.json({ error: fetchErr.message }, { status: 500 });
+      console.error("calendar PATCH fetch error:", fetchErr);
+      return NextResponse.json({ error: "Failed to load post" }, { status: 500 });
     }
 
     if (!existing) {
@@ -310,10 +350,7 @@ export async function PATCH(req: NextRequest) {
 
     if (isPublishedStatus(existing.status)) {
       return NextResponse.json(
-        {
-          error:
-            "This post is already published and cannot be rescheduled.",
-        },
+        { error: "This post is already published and cannot be rescheduled." },
         { status: 400 }
       );
     }
@@ -351,7 +388,7 @@ export async function PATCH(req: NextRequest) {
 
     if (updateErr) {
       console.error("calendar PATCH error:", updateErr);
-      return NextResponse.json({ error: updateErr.message }, { status: 500 });
+      return NextResponse.json({ error: "Failed to update post" }, { status: 500 });
     }
 
     return NextResponse.json({
@@ -366,6 +403,15 @@ export async function PATCH(req: NextRequest) {
 
 export async function DELETE(req: NextRequest) {
   try {
+    const ip = getClientIp(req.headers);
+    const rl = await checkRateLimit(`calendar-posts-delete:${ip}`, 40, 60_000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: "Too many requests. Please slow down." },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
+      );
+    }
+
     const supabase = await createClient();
     const {
       data: { user },
@@ -389,7 +435,8 @@ export async function DELETE(req: NextRequest) {
       .maybeSingle();
 
     if (fetchErr) {
-      return NextResponse.json({ error: fetchErr.message }, { status: 500 });
+      console.error("calendar DELETE fetch error:", fetchErr);
+      return NextResponse.json({ error: "Failed to load post" }, { status: 500 });
     }
 
     if (!targetPost) {
@@ -398,10 +445,7 @@ export async function DELETE(req: NextRequest) {
 
     if (isPublishedStatus(targetPost.status)) {
       return NextResponse.json(
-        {
-          error:
-            "This post has already been published and cannot be deleted.",
-        },
+        { error: "This post has already been published and cannot be deleted." },
         { status: 400 }
       );
     }
@@ -414,7 +458,7 @@ export async function DELETE(req: NextRequest) {
 
     if (error) {
       console.error("calendar DELETE error:", error);
-      return NextResponse.json({ error: error.message }, { status: 500 });
+      return NextResponse.json({ error: "Failed to delete post" }, { status: 500 });
     }
 
     return NextResponse.json({ success: true, id });

@@ -1,4 +1,9 @@
-﻿import { reportProjectIncident } from "@/lib/watchdog/reportIncident";
+import { verifyCronSecret } from "@/lib/security/cron";
+import { isNonBase64MediaUrl, verifyStoredObjectExists } from "@/lib/scheduler/reliability";
+// Auth type: (a) user session via supabase.auth.getUser
+import { reportProjectIncident } from "@/lib/watchdog/reportIncident";
+import { safeFetch, getAllowedMediaHosts } from "@/lib/security/safeFetch";
+import { jsonErrorResponse } from "@/lib/security/errorResponse";
 import {
   assertGeminiResponseSafe,
   STRICT_GEMINI_SAFETY_SETTINGS,
@@ -210,19 +215,22 @@ async function loadReferenceImageParts(
         }
         continue;
       }
-      const res = await fetch(ref.url);
-      if (!res.ok) continue;
-      const mimeType = (res.headers.get("content-type") || "image/jpeg").split(";")[0];
+      const res = await safeFetch(ref.url, {
+        allowedHosts: getAllowedMediaHosts(),
+        maxBytes: 15 * 1024 * 1024,
+        timeoutMs: 12_000,
+      });
+      if (!res.response.ok) continue;
+      const mimeType = (res.response.headers.get("content-type") || "image/jpeg").split(";")[0];
       if (!mimeType.startsWith("image/")) continue;
-      const buf = Buffer.from(await res.arrayBuffer());
       parts.push({
         inlineData: {
           mimeType,
-          data: buf.toString("base64"),
+          data: res.buffer.toString("base64"),
         },
       });
     } catch {
-      // Skip unreachable image cleanly
+      // Skip unreachable or disallowed image cleanly
     }
   }
   return parts;
@@ -309,7 +317,7 @@ function buildDailyPrompt(
       charactersAndTone: brief.charactersAndTone || "",
       voiceEnabled,
       captionsRequested: /caption|subtitle/i.test(`${brief.pacingAndCta || ""} ${brief.storyArcNotes || ""}`),
-        contentFormat: settings.content_format,
+      contentFormat: settings.content_format,
       hasReferenceAssets: refs.length > 0,
       pastLearnings: (settings.recent_angles || []).map((a) => `${a.hook}: ${a.angleSummary}`),
     }),
@@ -394,10 +402,14 @@ async function generateLowBudgetCoverImage(params: {
       let refPart: { inlineData: { mimeType: string; data: string } } | null = null;
       if (params.referenceImageUrl && /^https?:\/\//i.test(params.referenceImageUrl)) {
         try {
-          const r = await fetch(params.referenceImageUrl);
-          if (r.ok) {
-            const mimeType = (r.headers.get("content-type") || "image/jpeg").split(";")[0];
-            const data = Buffer.from(await r.arrayBuffer()).toString("base64");
+          const r = await safeFetch(params.referenceImageUrl, {
+            allowedHosts: getAllowedMediaHosts(),
+            maxBytes: 15 * 1024 * 1024,
+            timeoutMs: 12_000,
+          });
+          if (r.response.ok) {
+            const mimeType = (r.response.headers.get("content-type") || "image/jpeg").split(";")[0];
+            const data = r.buffer.toString("base64");
             refPart = { inlineData: { mimeType, data } };
           }
         } catch {}
@@ -431,7 +443,7 @@ async function generateLowBudgetCoverImage(params: {
     .jpeg({ quality: 85 })
     .toBuffer();
 
-  const bucketsToTry = ["reels", "workflow-media", "content-media", "media", "public"];
+  const bucketsToTry = ["postoll-media", "reels", "workflow-media", "content-media", "media", "public"];
   for (const bucket of bucketsToTry) {
     const filePath = `auto/${params.userId}/${params.jobId}.jpg`;
     const { error: upErr } = await params.supabase.storage
@@ -441,10 +453,22 @@ async function generateLowBudgetCoverImage(params: {
         upsert: true,
       });
     if (!upErr) {
+      const folderPrefix = `auto/${params.userId}`;
+      const objectName = `${params.jobId}.jpg`;
+      const verified = await verifyStoredObjectExists({
+        folderPrefix,
+        objectName,
+        listObjects: async (prefix) => {
+          const { data, error } = await params.supabase.storage
+            .from(bucket)
+            .list(prefix, { limit: 20, search: objectName });
+          return { data, error };
+        },
+      });
       const { data: pub } = params.supabase.storage
         .from(bucket)
         .getPublicUrl(filePath);
-      if (pub?.publicUrl) {
+      if (verified && isNonBase64MediaUrl(pub?.publicUrl)) {
         await logApiCost({
           userId: params.userId,
           provider: providerUsed,
@@ -465,10 +489,8 @@ async function generateLowBudgetCoverImage(params: {
     creditsCharged: 0,
   });
 
-  return {
-    imageUrl: `data:image/jpeg;base64,${normalized.toString("base64")}`,
-    costUsd,
-  };
+  // Never store base64 data: URLs in DB or return them as persisted media URLs
+  return { imageUrl: null, costUsd };
 }
 
 export async function POST(req: NextRequest) {
@@ -486,9 +508,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const cronSecret = process.env.CRON_SECRET;
-    const authHeader = req.headers.get("authorization");
-    const isCronAuthorized = Boolean(cronSecret && authHeader === `Bearer ${cronSecret}`);
+    const isCronAuthorized = verifyCronSecret(req);
     let sessionUserId: string | null = null;
 
     if (!isCronAuthorized) {
@@ -594,6 +614,30 @@ export async function POST(req: NextRequest) {
         })
         .select("*")
         .single();
+
+      if (jobInsertError?.code === "23505") {
+        await refundCredits({
+          userId,
+          amount: creditCost,
+          endpoint: "/api/ai-director/run-daily",
+          provider: "gemini_storyboard",
+          reason: "Duplicate generation job for workflow_id and run_date",
+        });
+        deductedUserId = null;
+        deductedCredits = 0;
+
+        const { data: conflictJob } = await supabase
+          .from("generation_jobs")
+          .select("*")
+          .eq("workflow_id", workflowId)
+          .eq("run_date", runDate)
+          .maybeSingle();
+
+        return NextResponse.json(
+          { ok: true, deduplicated: true, job: conflictJob || null },
+          { status: 200 }
+        );
+      }
 
       if (jobInsertError || !insertedJob) {
         throw new Error(jobInsertError?.message || "Failed to create generation job.");
@@ -766,22 +810,6 @@ export async function POST(req: NextRequest) {
       voiceAndDialogueStatus: voiceEnabled ? "ON" : "OFF",
     }));
 
-    const newAngle: RecentAngleEntry = {
-      date: runDate,
-      hook: storyboard.hook,
-      angleSummary: storyboard.angleSummary,
-    };
-    const nextRecentAngles = [...settings.recent_angles, newAngle].slice(-30);
-
-    const { error: angleUpdateError } = await supabase
-      .from("workflows")
-      .update({ recent_angles: nextRecentAngles })
-      .eq("id", workflowId);
-
-    if (angleUpdateError) {
-      throw new Error(`Failed to update recent_angles: ${angleUpdateError.message}`);
-    }
-
     const firstSceneVisual =
       Array.isArray(storyboard.scenes) && storyboard.scenes[0]?.visualPrompt
         ? storyboard.scenes[0].visualPrompt
@@ -796,6 +824,12 @@ export async function POST(req: NextRequest) {
       supabase,
       jobId: jobId || crypto.randomUUID(),
     });
+
+    if (!imageUrl || imageUrl.startsWith("data:")) {
+      throw new Error(
+        "Media asset was not persisted to storage; marking job failed and refunding credits."
+      );
+    }
 
     const hashtagLine = storyboard.hashtags
       .map((t) => (t.startsWith("#") ? t : `#${t}`))
@@ -851,6 +885,22 @@ export async function POST(req: NextRequest) {
       throw new Error(`Failed to finalize generation job: ${completeError.message}`);
     }
 
+    const newAngle: RecentAngleEntry = {
+      date: runDate,
+      hook: storyboard.hook,
+      angleSummary: storyboard.angleSummary,
+    };
+    const nextRecentAngles = [...settings.recent_angles, newAngle].slice(-30);
+
+    const { error: angleUpdateError } = await supabase
+      .from("workflows")
+      .update({ recent_angles: nextRecentAngles })
+      .eq("id", workflowId);
+
+    if (angleUpdateError) {
+      console.error("[POST /api/ai-director/run-daily] recent_angles update warning:", angleUpdateError.message);
+    }
+
     return NextResponse.json({
       ok: true,
       deduplicated: false,
@@ -898,13 +948,6 @@ export async function POST(req: NextRequest) {
       affectedUserId: deductedUserId ?? null,
     }).catch(() => {});
 
-    return NextResponse.json({ error: message }, { status: 500 });
+    return jsonErrorResponse("Daily generation job failed.", 500, err);
   }
 }
-
-
-
-
-
-
-

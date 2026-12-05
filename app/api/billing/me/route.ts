@@ -1,4 +1,5 @@
-﻿import { NextRequest, NextResponse } from "next/server";
+// Auth type: (a) user session via requireAuthenticatedUser
+import { NextRequest, NextResponse } from "next/server";
 import { requireAuthenticatedUser } from "@/lib/api-guard";
 
 export async function GET(req: NextRequest) {
@@ -18,7 +19,8 @@ export async function GET(req: NextRequest) {
     .maybeSingle();
 
   if (profErr) {
-    return NextResponse.json({ error: profErr.message }, { status: 500 });
+    console.error("billing/me GET profile error:", profErr);
+    return NextResponse.json({ error: "Failed to load billing profile." }, { status: 500 });
   }
 
   if (!profile) {
@@ -36,7 +38,8 @@ export async function GET(req: NextRequest) {
       .single();
 
     if (insErr) {
-      return NextResponse.json({ error: insErr.message }, { status: 500 });
+      console.error("billing/me create profile error:", insErr);
+      return NextResponse.json({ error: "Failed to initialize billing profile." }, { status: 500 });
     }
     profile = created;
   }
@@ -65,36 +68,10 @@ export async function POST(req: NextRequest) {
   });
   if (!auth.ok) return auth.response;
 
-  const { user, supabase } = auth;
-  const body = await req.json().catch(() => ({}));
-  const creditsToAdd = Number(body?.credits ?? 0);
-  const note = String(body?.note || "Credit bundle purchase").slice(0, 200);
-
-  if (!Number.isInteger(creditsToAdd) || creditsToAdd < 1 || creditsToAdd > 10000) {
-    return NextResponse.json(
-      { error: "Enter a valid whole number of credits between 1 and 10,000." },
-      { status: 400 }
-    );
-  }
-
-  const { data: rows, error: rpcErr } = await supabase.rpc("add_credits", {
-    p_user_id: user.id,
-    p_amount: creditsToAdd,
-    p_reason: "purchase",
-    p_note: note,
-  });
-
-  const result = Array.isArray(rows) ? rows[0] : rows;
-  if (rpcErr || !result?.ok) {
-    return NextResponse.json(
-      { error: result?.message || rpcErr?.message || "Failed to add credits." },
-      { status: 500 }
-    );
-  }
-
-  return NextResponse.json({
-    ok: true,
-    credits: result.balance_after,
-    added: creditsToAdd,
-  });
+  // SECURITY: credits may only be added by a verified payment (Stripe webhook) or a
+  // server-side grant. This endpoint previously let any logged-in user add free credits.
+  return NextResponse.json(
+    { error: "Credit purchases are not available yet." },
+    { status: 403 }
+  );
 }

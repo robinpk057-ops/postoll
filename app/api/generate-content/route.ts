@@ -1,9 +1,15 @@
-import { NextResponse } from "next/server";
-import { cookies } from "next/headers";
-import { createServerClient } from "@supabase/ssr";
+import { jsonErrorResponse } from "@/lib/security/errorResponse";
+// Auth type: (a) user session via requireAuthenticatedUser
+import { NextRequest, NextResponse } from "next/server";
 import { GoogleGenAI } from "@google/genai";
-
-type ContentType = "post" | "reel";
+import { z } from "zod";
+import { requireAuthenticatedUser } from "@/lib/api-guard";
+import {
+  CREDIT_COSTS,
+  estimateGeminiTextCostUsd,
+  logApiCost,
+  withCredits,
+} from "@/lib/billing/credits";
 
 type GeneratedPost = {
   title: string;
@@ -39,6 +45,17 @@ type GeneratedContent =
       reel: GeneratedReel;
     };
 
+const generateContentBodySchema = z
+  .object({
+    contentType: z.enum(["post", "reel"]),
+    topic: z.string().trim().min(1).max(2000),
+    brandName: z.string().trim().max(200).optional(),
+    audience: z.string().trim().max(400).optional(),
+    tone: z.string().trim().max(120).optional(),
+    language: z.string().trim().max(80).optional(),
+  })
+  .strict();
+
 const postSchema = {
   type: "object",
   properties: {
@@ -49,28 +66,15 @@ const postSchema = {
     post: {
       type: "object",
       properties: {
-        title: {
-          type: "string",
-        },
-        caption: {
-          type: "string",
-        },
+        title: { type: "string" },
+        caption: { type: "string" },
         hashtags: {
           type: "array",
-          items: {
-            type: "string",
-          },
+          items: { type: "string" },
         },
-        imagePrompt: {
-          type: "string",
-        },
+        imagePrompt: { type: "string" },
       },
-      required: [
-        "title",
-        "caption",
-        "hashtags",
-        "imagePrompt",
-      ],
+      required: ["title", "caption", "hashtags", "imagePrompt"],
     },
   },
   required: ["type", "post"],
@@ -86,44 +90,24 @@ const reelSchema = {
     reel: {
       type: "object",
       properties: {
-        title: {
-          type: "string",
-        },
-        caption: {
-          type: "string",
-        },
+        title: { type: "string" },
+        caption: { type: "string" },
         hashtags: {
           type: "array",
-          items: {
-            type: "string",
-          },
+          items: { type: "string" },
         },
-        hook: {
-          type: "string",
-        },
-        totalDurationSeconds: {
-          type: "integer",
-        },
+        hook: { type: "string" },
+        totalDurationSeconds: { type: "integer" },
         scenes: {
           type: "array",
           items: {
             type: "object",
             properties: {
-              sceneNumber: {
-                type: "integer",
-              },
-              durationSeconds: {
-                type: "integer",
-              },
-              visual: {
-                type: "string",
-              },
-              voiceover: {
-                type: "string",
-              },
-              onScreenText: {
-                type: "string",
-              },
+              sceneNumber: { type: "integer" },
+              durationSeconds: { type: "integer" },
+              visual: { type: "string" },
+              voiceover: { type: "string" },
+              onScreenText: { type: "string" },
             },
             required: [
               "sceneNumber",
@@ -148,178 +132,63 @@ const reelSchema = {
   required: ["type", "reel"],
 };
 
-async function getAuthenticatedUser() {
-  const cookieStore = await cookies();
-
-  const supabase = createServerClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    {
-      cookies: {
-        getAll() {
-          return cookieStore.getAll();
-        },
-
-        setAll(cookiesToSet) {
-          try {
-            cookiesToSet.forEach(
-              ({ name, value, options }) => {
-                cookieStore.set(
-                  name,
-                  value,
-                  options
-                );
-              }
-            );
-          } catch {
-            // Cookie updates can fail in some server contexts.
-          }
-        },
-      },
-    }
-  );
-
-  const {
-    data: { user },
-    error,
-  } = await supabase.auth.getUser();
-
-  if (error || !user) {
-    return null;
-  }
-
-  return user;
-}
-
-function cleanHashtags(
-  hashtags: unknown
-): string[] {
-  if (!Array.isArray(hashtags)) {
-    return [];
-  }
-
+function cleanHashtags(hashtags: unknown): string[] {
+  if (!Array.isArray(hashtags)) return [];
   return hashtags
-    .map((item) =>
-      String(item)
-        .trim()
-        .replace(/^#+/, "")
-    )
+    .map((item) => String(item).trim().replace(/^#+/, ""))
     .filter(Boolean)
     .slice(0, 15);
 }
 
-export async function POST(
-  request: Request
-) {
+export async function POST(request: NextRequest) {
+  const auth = await requireAuthenticatedUser(request, {
+    routeName: "generate-content",
+    maxRequests: 25,
+    windowMs: 60_000,
+  });
+  if (!auth.ok) return auth.response;
+
+  const user = auth.user;
+  const creditCost = CREDIT_COSTS.caption;
+  const creditRef = `generate-content:${user.id}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
+  const execRes = await withCredits(
+    user.id,
+    creditCost,
+    creditRef,
+    async () => {
   try {
-    const body = await request.json();
-
-    const {
-      contentType,
-      topic,
-      brandName,
-      audience,
-      tone,
-      language,
-    } = body;
-
-    if (
-      contentType !== "post" &&
-      contentType !== "reel"
-    ) {
-      return NextResponse.json(
-        {
-          error:
-            "Please choose either Post or Reel.",
-        },
-        { status: 400 }
-      );
+    const rawBody: unknown = await request.json().catch(() => null);
+    const parsed = generateContentBodySchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return {
+        success: false as const,
+        earlyStatus: 400 as const,
+        error: "Invalid request payload.",
+        details: parsed.error.flatten(),
+      };
     }
 
-    if (
-      typeof topic !== "string" ||
-      !topic.trim()
-    ) {
-      return NextResponse.json(
-        {
-          error:
-            "Please tell Postoll what you want to create.",
-        },
-        { status: 400 }
-      );
-    }
+    const { contentType, topic, brandName, audience, tone, language } = parsed.data;
 
-    const user = await getAuthenticatedUser();
-
-    if (!user) {
-      return NextResponse.json(
-        {
-          error:
-            "You must be signed in to create content.",
-        },
-        { status: 401 }
-      );
-    }
-
-    const { checkAndDeductCredits } = await import("@/lib/billing/credits");
-    const creditRes = await checkAndDeductCredits({
-      userId: user.id,
-      cost: 1,
-      endpoint: "/api/generate-content",
-      provider: "gemini",
-    });
-    if (!creditRes.ok) return creditRes.response;
-
-    const geminiKey =
-      process.env.GEMINI_API_KEY;
-
+    const geminiKey = process.env.GEMINI_API_KEY?.trim();
     if (!geminiKey) {
-      return NextResponse.json(
-        {
-          error:
-            "GEMINI_API_KEY is missing from .env.local.",
-        },
-        { status: 500 }
-      );
+      throw new Error("GEMINI_API_KEY is missing from environment configuration.");
     }
 
-    const ai = new GoogleGenAI({
-      apiKey: geminiKey,
-    });
+    const ai = new GoogleGenAI({ apiKey: geminiKey });
+    const safeBrand = (brandName || "").trim();
+    const safeAudience = (audience || "").trim();
+    const safeTone = (tone || "").trim() || "Professional";
+    const safeLanguage = (language || "").trim() || "English";
 
-    const safeBrand =
-      typeof brandName === "string"
-        ? brandName.trim()
-        : "";
-
-    const safeAudience =
-      typeof audience === "string"
-        ? audience.trim()
-        : "";
-
-    const safeTone =
-      typeof tone === "string"
-        ? tone
-        : "Professional";
-
-    const safeLanguage =
-      typeof language === "string"
-        ? language
-        : "English";
-
-    let schema;
-    let prompt;
-
-    if (contentType === "post") {
-      schema = postSchema;
-
-      prompt = `
-You are Postoll, an AI social media content strategist.
-
+    const schema = contentType === "post" ? postSchema : reelSchema;
+    const prompt =
+      contentType === "post"
+        ? `You are Postoll, an AI social media content strategist.
 Create a high-quality social media POST.
 
 USER REQUEST:
-${topic.trim()}
+${topic}
 
 BRAND:
 ${safeBrand || "Not provided"}
@@ -334,27 +203,17 @@ LANGUAGE:
 ${safeLanguage}
 
 Requirements:
-
 1. Create a strong, concise title.
 2. Write a natural social media caption.
 3. Generate relevant hashtags.
-4. Create a detailed image-generation prompt.
-5. The image prompt should describe composition, subject,
-   lighting, camera/style, environment, colors and mood.
-6. Do not put hashtags inside the caption.
-7. Return ONLY the requested JSON structure.
-`;
-    } else {
-      schema = reelSchema;
-
-      prompt = `
-You are Postoll, an AI social media content strategist,
-short-form video scriptwriter and creative director.
-
+4. Create a detailed image-generation prompt describing composition, subject, lighting, camera/style, environment, colors and mood.
+5. Do not put hashtags inside the caption.
+6. Return ONLY the requested JSON structure.`
+        : `You are Postoll, an AI social media content strategist, short-form video scriptwriter and creative director.
 Create a high-quality social media REEL.
 
 USER REQUEST:
-${topic.trim()}
+${topic}
 
 BRAND:
 ${safeBrand || "Not provided"}
@@ -369,177 +228,82 @@ LANGUAGE:
 ${safeLanguage}
 
 Requirements:
-
 1. Create a strong reel title.
 2. Create a powerful opening hook.
 3. Create a social media caption.
 4. Generate relevant hashtags.
-5. Create a short-form reel with approximately
-   3 to 4 scenes.
-6. Total duration should be approximately 30 seconds.
-7. Every scene must contain:
-   - scene number
-   - duration
-   - visual direction
-   - voiceover
-   - on-screen text
-8. The scenes should flow naturally from beginning to end.
-9. Make the content suitable for short-form social media.
-10. Keep the voiceover conversational.
-11. The detailed scene information is INTERNAL production
-    information for Postoll and will be stored privately.
-12. Return ONLY the requested JSON structure.
-`;
-    }
+5. Create a short-form reel with approximately 3 to 4 scenes (~30 seconds total).
+6. Every scene must contain sceneNumber, durationSeconds, visual, voiceover, and onScreenText.
+7. Keep voiceover conversational and flow naturally from beginning to end.
+8. Return ONLY the requested JSON structure.`;
 
-    const response =
-      await ai.models.generateContent({
-        model: "gemini-2.5-flash",
+    const model = "gemini-2.5-flash";
+    const response = await ai.models.generateContent({
+      model,
+      contents: prompt,
+      config: {
+        responseMimeType: "application/json",
+        responseSchema: schema,
+      },
+    });
 
-        contents: prompt,
-
-        config: {
-          responseMimeType:
-            "application/json",
-
-          responseSchema: schema,
-        },
-      });
-
-    const rawText =
-      response.text?.trim();
-
+    const rawText = response.text?.trim();
     if (!rawText) {
-      throw new Error(
-        "Gemini returned an empty response."
-      );
+      throw new Error("Gemini returned an empty response.");
     }
 
     let generated: GeneratedContent;
-
     try {
-      generated = JSON.parse(
-        rawText
-      ) as GeneratedContent;
+      generated = JSON.parse(rawText) as GeneratedContent;
     } catch {
-      console.error(
-        "Gemini returned invalid JSON:",
-        rawText
-      );
-
-      throw new Error(
-        "The AI returned an invalid content plan."
-      );
+      throw new Error("The AI returned an invalid content plan.");
     }
 
-    /*
-     * Normalize the generated result.
-     */
-
-    if (
-      generated.type === "post" &&
-      generated.post
-    ) {
-      generated.post.hashtags =
-        cleanHashtags(
-          generated.post.hashtags
-        );
+    if (generated.type === "post" && generated.post) {
+      generated.post.hashtags = cleanHashtags(generated.post.hashtags);
+    }
+    if (generated.type === "reel" && generated.reel) {
+      generated.reel.hashtags = cleanHashtags(generated.reel.hashtags);
     }
 
-    if (
-      generated.type === "reel" &&
-      generated.reel
-    ) {
-      generated.reel.hashtags =
-        cleanHashtags(
-          generated.reel.hashtags
-        );
+    const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
+    if (!serviceRoleKey || !supabaseUrl) {
+      throw new Error("Supabase server environment variables are missing.");
     }
 
-    /*
-     * IMPORTANT:
-     *
-     * We store the complete AI plan inside the existing
-     * `content.plan` JSON field.
-     *
-     * This means the detailed script/scenes do NOT have
-     * to become separate database columns.
-     */
-
-    const serviceRoleKey =
-      process.env.SUPABASE_SERVICE_ROLE_KEY;
-
-    const supabaseUrl =
-      process.env.NEXT_PUBLIC_SUPABASE_URL;
-
-    if (
-      !serviceRoleKey ||
-      !supabaseUrl
-    ) {
-      throw new Error(
-        "Supabase server environment variables are missing."
-      );
-    }
-
-    /*
-     * Use the service role ONLY on the server.
-     */
-    const { createClient } =
-      await import("@supabase/supabase-js");
-
-    const adminSupabase =
-      createClient(
-        supabaseUrl,
-        serviceRoleKey,
-        {
-          auth: {
-            autoRefreshToken: false,
-            persistSession: false,
-          },
-        }
-      );
+    const { createClient } = await import("@supabase/supabase-js");
+    const adminSupabase = createClient(supabaseUrl, serviceRoleKey, {
+      auth: {
+        autoRefreshToken: false,
+        persistSession: false,
+      },
+    });
 
     const publicPlan =
       generated.type === "post"
         ? {
-            type: "post",
-            title:
-              generated.post.title,
-            caption:
-              generated.post.caption,
-            hashtags:
-              generated.post.hashtags,
-            imagePrompt:
-              generated.post.imagePrompt,
+            type: "post" as const,
+            title: generated.post.title,
+            caption: generated.post.caption,
+            hashtags: generated.post.hashtags,
+            imagePrompt: generated.post.imagePrompt,
           }
         : {
-            type: "reel",
-            title:
-              generated.reel.title,
-            caption:
-              generated.reel.caption,
-            hashtags:
-              generated.reel.hashtags,
-            hook:
-              generated.reel.hook,
-            totalDurationSeconds:
-              generated.reel
-                .totalDurationSeconds,
+            type: "reel" as const,
+            title: generated.reel.title,
+            caption: generated.reel.caption,
+            hashtags: generated.reel.hashtags,
+            hook: generated.reel.hook,
+            totalDurationSeconds: generated.reel.totalDurationSeconds,
           };
 
-    /*
-     * Internal plan.
-     *
-     * The complete reel script/scenes remain here.
-     * The user-facing UI does not need to display this.
-     */
     const internalPlan =
       generated.type === "reel"
         ? {
             ...publicPlan,
             internal: {
-              scenes:
-                generated.reel.scenes,
+              scenes: generated.reel.scenes,
             },
           }
         : {
@@ -547,54 +311,79 @@ Requirements:
             internal: {},
           };
 
-    /*
-     * We deliberately insert only fields that are part of
-     * the existing content structure we have already established:
-     * user_id + plan.
-     *
-     * No new database columns are required for the AI plan.
-     */
-    const { data: savedContent, error: saveError } =
-      await adminSupabase
-        .from("content")
-        .insert({
-          user_id: user.id,
-          plan: internalPlan,
-        })
-        .select("id")
-        .single();
+    const { data: savedContent, error: saveError } = await adminSupabase
+      .from("content")
+      .insert({
+        user_id: user.id,
+        plan: internalPlan,
+      })
+      .select("id")
+      .single();
 
-    if (saveError) {
-      console.error(
-        "Content save error:",
-        saveError
-      );
-
+    if (saveError || !savedContent) {
       throw new Error(
-        `AI generated successfully, but saving failed: ${saveError.message}`
+        `AI generated successfully, but saving failed: ${saveError?.message || "Unknown error"}`
       );
     }
 
-    return NextResponse.json({
-      success: true,
-      contentId: savedContent.id,
-      contentType,
-      content: publicPlan,
+    const usage = (
+      response as unknown as {
+        usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number };
+      }
+    ).usageMetadata;
+    const estCost = estimateGeminiTextCostUsd({
+      model,
+      inputTokens: usage?.promptTokenCount,
+      outputTokens: usage?.candidatesTokenCount,
     });
-  } catch (error) {
-    console.error(
-      "Generate content error:",
-      error
-    );
 
-    return NextResponse.json(
-      {
-        error:
-          error instanceof Error
-            ? error.message
-            : "Something went wrong while generating content.",
-      },
-      { status: 500 }
+    await logApiCost({
+      userId: user.id,
+      provider: `google:${model}`,
+      endpoint: "/api/generate-content",
+      estimatedCostUsd: estCost || 0.003,
+      creditsCharged: 0,
+      metadata: { contentType, contentId: savedContent.id },
+    });
+      return {
+        success: true as const,
+        contentId: savedContent.id,
+        contentType,
+        content: publicPlan,
+      };
+    } catch (error) {
+      return {
+        success: false as const,
+        error: error instanceof Error ? error.message : "Content generation failed",
+        earlyStatus: 500 as const, internalError: error,
+      };
+    }
+    },
+    { endpoint: "/api/generate-content", provider: "gemini" }
+  );
+
+  if (!execRes.ok) {
+    return execRes.response;
+  }
+
+  if (!execRes.data.success) {
+    if (execRes.data.earlyStatus === 400) {
+      return NextResponse.json(
+        { error: execRes.data.error, details: execRes.data.details },
+        { status: 400 }
+      );
+    }
+    return jsonErrorResponse(
+      "Something went wrong while generating content.",
+      500,
+      execRes.data.internalError
     );
   }
+
+  return NextResponse.json({
+    success: true,
+    contentId: execRes.data.contentId,
+    contentType: execRes.data.contentType,
+    content: execRes.data.content,
+  });
 }

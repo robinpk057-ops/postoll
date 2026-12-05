@@ -1,4 +1,5 @@
-﻿import { SupabaseClient } from '@supabase/supabase-js';
+import { decryptTokenAes256Gcm } from "@/lib/security/tokenCrypto";
+import { SupabaseClient } from '@supabase/supabase-js';
 import { getPlanConfig } from './plans';
 
 export type SocialPlatform = 'instagram' | 'tiktok' | 'youtube' | 'facebook' | 'linkedin';
@@ -79,20 +80,6 @@ export async function linkAccountToWorkflow(params: {
   if (accErr || !upsertedAccount) {
     return { ok: false, errorCode: 'account_save_failed' };
   }
-
-  await supabaseAdmin.from('social_accounts').upsert(
-    {
-      user_id: userId,
-      platform,
-      account_id: platformAccountId,
-      account_name: params.accountName,
-      profile_url: params.profileUrl ?? null,
-      profile_image_url: params.profileImageUrl ?? null,
-      status: 'active',
-      updated_at: new Date().toISOString(),
-    },
-    { onConflict: 'platform,account_id' }
-  );
 
   const { error: wfErr } = await supabaseAdmin.from('workflow_accounts').upsert(
     {

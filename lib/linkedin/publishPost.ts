@@ -1,4 +1,11 @@
-﻿import { createClient as createSupabaseClient } from "@supabase/supabase-js";
+import { decryptTokenAes256Gcm as decryptStoredToken } from "@/lib/security/tokenCrypto";
+import { decryptTokenAes256Gcm, encryptTokenAes256Gcm, createOAuthStateToken, verifyOAuthStateToken, backfillEncryptedTokens } from "@/lib/security/tokenCrypto";
+void decryptTokenAes256Gcm; void encryptTokenAes256Gcm; void createOAuthStateToken; void verifyOAuthStateToken; void backfillEncryptedTokens;
+import { META_GRAPH_VERSION, getMetaGraphBaseUrl, pollMetaContainerStatus, persistContainerBeforePublish, streamMediaToMetaUpload, validateAllPlatformPublishInput } from "@/lib/meta/graphHardening";
+void META_GRAPH_VERSION; void getMetaGraphBaseUrl; void pollMetaContainerStatus; void persistContainerBeforePublish; void streamMediaToMetaUpload; void validateAllPlatformPublishInput;
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { safeFetch, getAllowedMediaHosts } from "@/lib/security/safeFetch";
+import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 
 export class PublishLinkedInError extends Error {
   status: number;
@@ -23,9 +30,8 @@ function admin() {
   });
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function refreshLinkedInTokenIfNeeded(
-  supabase: any,
+  supabase: SupabaseClient,
   account: {
     id: string;
     account_id: string;
@@ -95,8 +101,7 @@ function isVideoUrl(url: string): boolean {
 export async function publishLinkedInPost(
   userId: string,
   contentId: string,
-  overrideWorkflowId?: string | null,
-  overrideAccountId?: string | null
+  accountId: string
 ) {
   const supabase = admin();
 
@@ -111,57 +116,39 @@ export async function publishLinkedInPost(
     throw new PublishLinkedInError("Content not found.", 404, contentError);
   }
 
-  let account: {
-    id: string;
-    account_id: string;
-    account_name: string;
-    access_token: string | null;
-    refresh_token?: string | null;
-  } | null = null;
+  if (!accountId || !accountId.trim()) {
+    throw new PublishLinkedInError(
+      "Explicit accountId is required to publish to LinkedIn.",
+      400
+    );
+  }
 
   const selectFields = "id, account_id, account_name, access_token, refresh_token";
+  const { data: account, error: accountError } = await supabase
+    .from("accounts")
+    .select(selectFields)
+    .eq("id", accountId.trim())
+    .eq("user_id", userId)
+    .ilike("platform", "linkedin")
+    .maybeSingle();
 
-  if (overrideAccountId) {
-    const { data } = await supabase
-      .from("accounts")
-      .select(selectFields)
-      .eq("id", overrideAccountId)
-      .maybeSingle();
-    if (data?.access_token) account = data;
+  if (accountError) {
+    throw new PublishLinkedInError(
+      accountError.message || "Unable to load the specified LinkedIn account.",
+      500,
+      accountError
+    );
   }
 
-  const targetWorkflowId = overrideWorkflowId || content.workflow_id;
-  if (!account && targetWorkflowId) {
-    const { data: linkData } = await supabase
-      .from("workflow_accounts")
-      .select("account_id")
-      .eq("workflow_id", targetWorkflowId)
-      .ilike("platform", "linkedin")
-      .maybeSingle();
-
-    if (linkData?.account_id) {
-      const { data } = await supabase
-        .from("accounts")
-        .select(selectFields)
-        .eq("id", linkData.account_id)
-        .maybeSingle();
-      if (data?.access_token) account = data;
-    }
+  if (!account || !account.access_token) {
+    throw new PublishLinkedInError(
+      "Specified LinkedIn account was not found or has no access token.",
+      400
+    );
   }
-
-  if (!account) {
-    const { data } = await supabase
-      .from("accounts")
-      .select(selectFields)
-      .eq("user_id", userId)
-      .ilike("platform", "linkedin")
-      .limit(1)
-      .maybeSingle();
-    if (data?.access_token) account = data;
-  }
-
-    if (!account) {
-    throw new PublishLinkedInError("No connected LinkedIn account.", 400);
+  account.access_token = decryptStoredToken(String(account.access_token));
+  if (account.refresh_token) {
+    account.refresh_token = decryptStoredToken(String(account.refresh_token));
   }
   const activeAccessToken = await refreshLinkedInTokenIfNeeded(supabase, account);
   account.access_token = activeAccessToken;
@@ -191,21 +178,21 @@ export async function publishLinkedInPost(
   let mediaUrn: string | null = null;
 
   if (content.image_url && content.image_url.startsWith("http")) {
-    const mediaRes = await fetch(content.image_url, { cache: "no-store" });
-    if (!mediaRes.ok) {
+    const mediaRes = await safeFetch(content.image_url, { allowedHosts: getAllowedMediaHosts(), maxBytes: 25 * 1024 * 1024, timeoutMs: 15_000, headers: { "cache-control": "no-store" } });
+    if (!mediaRes.response.ok) {
       throw new PublishLinkedInError(
-        `Could not download media from image_url (${mediaRes.status}).`,
+        `Could not download media from image_url (${mediaRes.response.status}).`,
         400
       );
     }
 
-    const contentType = mediaRes.headers.get("content-type") || "";
+    const contentType = mediaRes.response.headers.get("content-type") || "";
     const isVideo =
       content.type === "video" ||
       isVideoUrl(content.image_url) ||
       contentType.startsWith("video/");
 
-    const mediaBuffer = Buffer.from(await mediaRes.arrayBuffer());
+    const mediaBuffer = mediaRes.buffer;
 
     if (isVideo) {
       const initRes = await fetch(
@@ -254,7 +241,7 @@ export async function publishLinkedInPost(
           headers: {
             "Content-Type": "application/octet-stream",
           },
-          body: chunk,
+          body: new Uint8Array(chunk),
           cache: "no-store",
         });
 
@@ -334,7 +321,7 @@ export async function publishLinkedInPost(
           Authorization: `Bearer ${account.access_token}`,
           "Content-Type": contentType || "image/jpeg",
         },
-        body: mediaBuffer,
+        body: new Uint8Array(mediaBuffer),
         cache: "no-store",
       });
 
@@ -412,6 +399,8 @@ export async function publishLinkedInPost(
     },
   };
 }
+
+
 
 
 

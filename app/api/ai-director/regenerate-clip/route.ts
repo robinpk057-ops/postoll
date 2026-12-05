@@ -1,11 +1,35 @@
-﻿import { NextRequest, NextResponse } from "next/server";
+// Auth type: (a) user session via supabase.auth.getUser
+import { NextRequest, NextResponse } from "next/server";
 import { GoogleGenAI } from "@google/genai";
+import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
+import { createClient as createSupabaseJsClient } from "@supabase/supabase-js";
+import { checkRateLimit, getClientIp } from "@/lib/security";
 import {
   assertGeminiResponseSafe,
   STRICT_GEMINI_SAFETY_SETTINGS,
   validateSafetyText,
 } from "@/lib/safety-guardrail";
+
+const regenerateClipSchema = z
+  .object({
+    jobId: z.string().trim().min(1).max(128),
+    sceneIndex: z.number().int().min(0).max(50),
+    visualPrompt: z.string().trim().min(1).max(2000),
+    narration: z.string().trim().max(2000).optional().default(""),
+    durationSeconds: z.number().int().min(1).max(60).optional().default(10),
+  })
+  .strict();
+
+/** Credit functions are locked to the service role, so they must run via the server's own client. */
+function getCreditAdminClient() {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !key) throw new Error("Server is missing Supabase service configuration.");
+  return createSupabaseJsClient(url, key, {
+    auth: { autoRefreshToken: false, persistSession: false },
+  });
+}
 
 export async function POST(req: NextRequest) {
   let supabase: Awaited<ReturnType<typeof createClient>> | null = null;
@@ -13,6 +37,15 @@ export async function POST(req: NextRequest) {
   let chargedClip = false;
 
   try {
+    const ip = getClientIp(req.headers);
+    const rl = await checkRateLimit(`ai-director-regen-clip:${ip}`, 20, 60_000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: "Too many requests. Please slow down." },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
+      );
+    }
+
     supabase = await createClient();
     const {
       data: { user },
@@ -23,12 +56,17 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const body = await req.json();
-    jobId = String(body?.jobId || "");
-    const sceneIndex = Number(body?.sceneIndex);
-    const visualPrompt = String(body?.visualPrompt || "").trim();
-    const narration = String(body?.narration || "").trim();
-    const durationSeconds = Number(body?.durationSeconds || 10);
+    const rawBody: unknown = await req.json().catch(() => null);
+    const parsedInput = regenerateClipSchema.safeParse(rawBody);
+    if (!parsedInput.success) {
+      return NextResponse.json(
+        { error: "Invalid clip regeneration parameters." },
+        { status: 400 }
+      );
+    }
+
+    jobId = parsedInput.data.jobId;
+    const { sceneIndex, visualPrompt, narration, durationSeconds } = parsedInput.data;
 
     const safetyCheck = validateSafetyText(`${visualPrompt}\n${narration}`);
     if (!safetyCheck.allowed) {
@@ -37,7 +75,7 @@ export async function POST(req: NextRequest) {
 
     const { data: job, error: jobErr } = await supabase
       .from("generation_jobs")
-      .select("*")
+      .select("id, user_id, storyboard_json, clips_json")
       .eq("id", jobId)
       .eq("user_id", user.id)
       .single();
@@ -46,7 +84,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Generation job not found" }, { status: 404 });
     }
 
-    const { data: deductRows, error: deductErr } = await supabase.rpc("deduct_credits", {
+    const { data: deductRows, error: deductErr } = await getCreditAdminClient().rpc("deduct_credits", {
       p_user_id: user.id,
       p_amount: 1,
       p_reason: "clip_regeneration",
@@ -84,10 +122,17 @@ Return JSON with { "visualPrompt": string, "narration": string, "clipNotes": str
     assertGeminiResponseSafe(response);
     const parsed = JSON.parse(response.text || "{}");
 
-    const storyboard = { ...(job.storyboard_json || {}) };
+    const storyboard =
+      job.storyboard_json && typeof job.storyboard_json === "object" && !Array.isArray(job.storyboard_json)
+        ? { ...(job.storyboard_json as Record<string, unknown>) }
+        : {};
     const scenes = Array.isArray(storyboard.scenes) ? [...storyboard.scenes] : [];
+    const existingScene =
+      scenes[sceneIndex] && typeof scenes[sceneIndex] === "object"
+        ? (scenes[sceneIndex] as Record<string, unknown>)
+        : {};
     scenes[sceneIndex] = {
-      ...(scenes[sceneIndex] || {}),
+      ...existingScene,
       sceneNumber: sceneIndex + 1,
       visualPrompt: parsed.visualPrompt || visualPrompt,
       narration: parsed.narration || narration,
@@ -115,6 +160,7 @@ Return JSON with { "visualPrompt": string, "narration": string, "clipNotes": str
         updated_at: new Date().toISOString(),
       })
       .eq("id", jobId)
+      .eq("user_id", user.id)
       .select("*")
       .single();
 
@@ -128,13 +174,16 @@ Return JSON with { "visualPrompt": string, "narration": string, "clipNotes": str
       remainingCredits: deductResult.remaining_credits,
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Clip regeneration failed.";
+    console.error("regenerate-clip error:", err);
     if (supabase && jobId && chargedClip) {
-      await supabase.rpc("refund_job_credits", {
+      await getCreditAdminClient().rpc("refund_job_credits", {
         p_job_id: jobId,
-        p_note: `Refund after clip regeneration error: ${message}`,
+        p_note: "Refund after clip regeneration error",
       });
     }
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json(
+      { error: "Clip regeneration failed." },
+      { status: 500 }
+    );
   }
 }

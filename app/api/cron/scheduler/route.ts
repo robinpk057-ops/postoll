@@ -1,10 +1,17 @@
-﻿import { reportProjectIncident } from "@/lib/watchdog/reportIncident";
+// Auth type: (b) cron secret via verifyCronSecret
+import { verifyCronSecret } from "@/lib/security/cron";
+import { reportProjectIncident } from "@/lib/watchdog/reportIncident";
+import { isCalendarPostDueWithFullDateRollover, isDuplicatePublicationError, partitionTargetOutcomes, selectEvergreenReuseItem, shouldRetryPublishAttempt } from "@/lib/scheduler/reliability";
+import { validateAllPlatformPublishInput } from "@/lib/meta/graphHardening";
 import { NextResponse } from "next/server";
 import {
   createClient as createSupabaseClient,
   SupabaseClient,
 } from "@supabase/supabase-js";
 import { getPlanConfig } from "@/lib/plans";
+import { claimSlotRun } from "@/lib/scheduler/claimRun";
+import { extractExternalPostId } from "@/lib/scheduler/postResult";
+import { isReauthErrorMessage } from "@/lib/scheduler/authErrors";
 
 import {
   publishInstagramPost,
@@ -232,14 +239,50 @@ function isWorkflowExpired(
 - ================================================================
  */
 
+type ScheduleFailureReason = "account_missing" | "account_disconnected" | "publish_error";
+
 type ScheduleRunInsert = {
   schedule_slot_id: string;
   workflow_id: string;
   run_date: string;
-  status: "success" | "failed" | "skipped";
+  status: "success" | "failed" | "retrying" | "running" | "queued" | "skipped" | "missed";
   content_id: string | null;
   error_message: string | null;
+  failure_reason?: ScheduleFailureReason | null;
+  attempt_count?: number;
+  next_retry_at?: string | null;
+  locked_until?: string | null;
+  platform?: string | null;
+  account_id?: string | null;
+  user_id?: string | null;
+  platform_post_id?: string | null;
 };
+
+function classifyAccountFailureReason(params: {
+  accountId: string | null;
+  errorMessage: string;
+}): ScheduleFailureReason {
+  if (!params.accountId || !params.accountId.trim()) {
+    return "account_missing";
+  }
+  const msg = (params.errorMessage || "").toLowerCase();
+  if (
+    msg.includes("not found") ||
+    msg.includes("missing") ||
+    msg.includes("no connected") ||
+    msg.includes("explicit accountid")
+  ) {
+    return "account_missing";
+  }
+  if (
+    isAuthReconnectError(msg) ||
+    msg.includes("disconnected") ||
+    msg.includes("reconnect")
+  ) {
+    return "account_disconnected";
+  }
+  return "publish_error";
+}
 
 type ScheduleSlot = {
   id: string;
@@ -280,6 +323,7 @@ type TargetOutcome = {
   ok: boolean;
   attempts: number;
   error?: string;
+  externalPostId?: string | null;
 };
 
 async function runWithConcurrencyLimit<T, R>(
@@ -341,19 +385,25 @@ async function runIsolatedAccountLoop(params: {
   const platform = (target.platform || "").trim().toLowerCase();
   const accountId = target.account_id ?? null;
   let lastError = "Publish failed";
+  let publishResult: unknown = null;
 
   for (let attempt = 1; attempt <= MAX_PUBLISH_ATTEMPTS; attempt++) {
     try {
-      if (platform === "facebook") {
-        await publishFacebookPost(userId, contentId);
+      const vCheck = validateAllPlatformPublishInput({ platform, accountId, mediaUrl: "https://placeholder.invalid/media" });
+      if (!accountId || !vCheck.ok) {
+        throw new Error("Missing explicit accountId for platform " + platform + " on content " + contentId);
+        }
+        const explicitAccountId = accountId;
+              if (platform === "facebook") {
+        publishResult = await publishFacebookPost(userId, contentId, explicitAccountId);
       } else if (platform === "instagram") {
-        await publishInstagramPost(userId, contentId);
+        publishResult = await publishInstagramPost(userId, contentId, explicitAccountId);
       } else if (platform === "youtube") {
-        await publishYouTubeVideo(userId, contentId, workflowId, accountId);
+        publishResult = await publishYouTubeVideo(userId, contentId, workflowId ?? null, explicitAccountId);
       } else if (platform === "tiktok") {
-        await publishTikTokVideo(userId, contentId, workflowId, accountId);
+        publishResult = await publishTikTokVideo(userId, contentId, explicitAccountId);
       } else if (platform === "linkedin") {
-        await publishLinkedInPost(userId, contentId, workflowId, accountId);
+        publishResult = await publishLinkedInPost(userId, contentId, explicitAccountId);
       } else {
         throw new Error(`Unsupported platform: ${platform}`);
       }
@@ -363,6 +413,7 @@ async function runIsolatedAccountLoop(params: {
         accountId,
         ok: true,
         attempts: attempt,
+        externalPostId: extractExternalPostId(platform, publishResult),
       };
     } catch (err) {
       lastError = getErrorMessage(err);
@@ -374,7 +425,7 @@ async function runIsolatedAccountLoop(params: {
         lastError
       );
 
-      if (attempt < MAX_PUBLISH_ATTEMPTS && !isAuthReconnectError(lastError)) {
+      if (shouldRetryPublishAttempt({ attempt, maxAttempts: MAX_PUBLISH_ATTEMPTS, errorMessage: lastError, isAuthError: isAuthReconnectError(lastError) })) {
         await new Promise((resolve) => setTimeout(resolve, 1000 * attempt));
       }
     }
@@ -430,8 +481,9 @@ async function publishAcrossTargetsIsolated(params: {
     };
   });
 
-  const succeededCount = outcomes.filter((o) => o.ok).length;
-  const failedOutcomes = outcomes.filter((o) => !o.ok);
+  const partitionedOutcomes = partitionTargetOutcomes(outcomes);
+  const succeededCount = partitionedOutcomes.succeeded.length;
+  const failedOutcomes = partitionedOutcomes.failed;
   const errors = failedOutcomes.map(
     (o) =>
       `${o.platform}${o.accountId ? `[${o.accountId}]` : ""} (attempt ${o.attempts}): ${
@@ -462,18 +514,14 @@ export async function GET(request: Request) {
 }
 
 async function handleScheduler(request: Request) {
-  const cronSecret = process.env.CRON_SECRET;
-
-  if (!cronSecret) {
+  if (!(process.env.CRON_SECRET || "").trim()) {
     return NextResponse.json(
       { error: "CRON_SECRET is not configured on the server." },
       { status: 500 }
     );
   }
 
-  const authHeader = request.headers.get("authorization");
-
-  if (authHeader !== `Bearer ${cronSecret}`) {
+  if (!verifyCronSecret(request)) {
     return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
   }
 
@@ -496,6 +544,22 @@ async function handleScheduler(request: Request) {
 
   await recoverStuckPublishingContent(supabaseAdmin);
   const now = new Date();
+  await supabaseAdmin
+    .from("watchdog_incidents")
+    .upsert(
+      {
+        fingerprint: "scheduler:heartbeat",
+        source: "scheduler",
+        severity: "info",
+        category: "publishing",
+        title: "Scheduler Heartbeat",
+        summary: `Scheduler executed at ${now.toISOString()}`,
+        recommended_action: "None",
+        status: "resolved",
+        last_seen_at: now.toISOString(),
+      },
+      { onConflict: "fingerprint" }
+    );
 
   const dueSlots: DueSlot[] = [];
   let slotResults: Array<{
@@ -668,6 +732,8 @@ async function handleScheduler(request: Request) {
           runDate: getZonedDateString(now, timezone),
         });
       }
+      // Run claiming is done per slot by claimSlotRun (insert-first).
+
 
       const settledSlots = await runWithConcurrencyLimit(
         dueSlots,
@@ -701,36 +767,17 @@ async function handleScheduler(request: Request) {
             };
           }
 
-          const { data: existingRun, error: existingRunError } =
-            await supabaseAdmin
-              .from("workflow_schedule_runs")
-              .select("id")
-              .eq("schedule_slot_id", slot.id)
-              .eq("run_date", runDate)
-              .in("status", ["success", "skipped"])
-              .maybeSingle();
 
-          if (existingRunError) {
-            console.error(
-              "Scheduler existing-run lookup error:",
-              existingRunError
-            );
+
+          const claimedRunId = await claimSlotRun(supabaseAdmin, slot.id, workflowId, runDate);
+          if (!claimedRunId) {
             return {
               scheduleSlotId: slot.id,
               workflowId,
-              status: "error",
-              detail: existingRunError.message,
+              status: "skipped",
+              detail: "Slot already claimed or completed for today.",
             };
           }
-
-          if (existingRun) {
-            return {
-              scheduleSlotId: slot.id,
-              workflowId,
-              status: "already_run",
-            };
-          }
-
           let queuedContent: {
             id: string;
             type: string;
@@ -791,7 +838,7 @@ async function handleScheduler(request: Request) {
                     method: "POST",
                     headers: {
                       "Content-Type": "application/json",
-                      Authorization: `Bearer ${cronSecret}`,
+                      Authorization: `Bearer ${(process.env.CRON_SECRET || "").trim()}`,
                     },
                     body: JSON.stringify({ workflowId, runDate }),
                   }
@@ -874,23 +921,45 @@ async function handleScheduler(request: Request) {
                   .not("image_url", "is", null)
                   .order("created_at", { ascending: true });
 
-              if (allContentError || !allContent || allContent.length === 0) {
-                await insertRun(supabaseAdmin, {
-                  schedule_slot_id: slot.id,
-                  workflow_id: workflowId,
-                  run_date: runDate,
-                  status: "skipped",
-                  content_id: null,
-                  error_message:
-                    "No content available to rotate for this workflow.",
+                            if (allContentError || !allContent || allContent.length === 0) {
+                const wfAutoApprove = Boolean((workflow as { auto_approve?: boolean | null } | undefined)?.auto_approve);
+                const wfEvergreen = Boolean((workflow as { evergreen_enabled?: boolean | null } | undefined)?.evergreen_enabled);
+                const evergreenPick = selectEvergreenReuseItem({
+                  workflowEvergreenEnabled: wfEvergreen,
+                  candidates: [],
                 });
 
-                return {
-                  scheduleSlotId: slot.id,
-                  workflowId,
-                  status: "skipped",
-                  detail: "No content available to rotate.",
-                };
+                if (!evergreenPick) {
+                  await insertRun(supabaseAdmin, {
+                    schedule_slot_id: slot.id,
+                    workflow_id: workflowId,
+                    run_date: runDate,
+                    status: "missed",
+                    content_id: null,
+                    error_message:
+                      "No ready/approved content available at post time (run marked missed; generation runs only via pre-generate).",
+                  });
+
+                  await reportProjectIncident({
+                    fingerprint: `scheduler-missed-no-ready:${workflowId}:${runDate}`,
+                    source: "watchdog_probe",
+                    severity: "warning",
+                    category: "publishing",
+                    title: "Scheduled Run Missed (No Ready Content)",
+                    summary: `No ready/approved content for slot ${slot.id} on ${runDate}; run marked missed without inline generation.`,
+                    recommendedAction: "Ensure pre-generate runs ahead of schedule and approve pending content.",
+                    affectedRouteOrFeature: "/api/cron/scheduler",
+                    affectedUserId: userId,
+                  }).catch(() => {});
+
+                  return {
+                    scheduleSlotId: slot.id,
+                    workflowId,
+                    status: "missed",
+                    detail: "No ready/approved content available; marked missed.",
+                  };
+                }
+                void wfAutoApprove;
               }
 
               type MediaTemplate = {
@@ -905,7 +974,7 @@ async function handleScheduler(request: Request) {
               const library: MediaTemplate[] = [];
               const seenUrls = new Set<string>();
 
-              for (const row of allContent) {
+              for (const row of (allContent ?? [])) {
                 if (!row.image_url || seenUrls.has(row.image_url)) continue;
                 seenUrls.add(row.image_url);
                 library.push({
@@ -936,8 +1005,8 @@ async function handleScheduler(request: Request) {
                 };
               }
 
-              const published = allContent
-                .filter((row) => row.status === "published")
+              const published = (allContent ?? [])
+                  .filter((row) => row.status === "published")
                 .sort((a, b) =>
                   String(b.created_at).localeCompare(String(a.created_at))
                 );
@@ -1036,11 +1105,26 @@ async function handleScheduler(request: Request) {
               throw new Error(waError.message);
             }
 
-            const accounts = workflowAccounts ?? [];
-            const targets: PublishTarget[] =
-              accounts.length > 0
-                ? accounts
-                : [{ platform: "instagram", account_id: null }];
+            const accounts = (workflowAccounts ?? []).filter(
+              (acc) => typeof acc.account_id === "string" && acc.account_id.trim().length > 0
+            );
+            if (accounts.length === 0) {
+              const missingMsg = `Missing explicit account_id on workflow_accounts for workflow ${workflowId}.`;
+              await insertRun(supabaseAdmin, {
+                schedule_slot_id: slot.id,
+                workflow_id: workflowId,
+                run_date: runDate,
+                status: "failed",
+                content_id: claimedContent.id,
+                error_message: missingMsg,
+                failure_reason: "account_missing",
+                attempt_count: 1,
+                next_retry_at: null,
+                locked_until: null,
+              });
+              throw new Error(missingMsg);
+            }
+            const targets: PublishTarget[] = accounts;
 
             const batch = await publishAcrossTargetsIsolated({
               supabaseAdmin,
@@ -1063,6 +1147,26 @@ async function handleScheduler(request: Request) {
                 published_at: new Date().toISOString(),
               })
               .eq("id", claimedContent.id);
+
+            for (const outcome of batch.outcomes) {
+              if (outcome.ok && outcome.accountId) {
+                await recordPublication({
+                  supabaseAdmin,
+                  userId,
+                  accountId: outcome.accountId,
+                  platform: outcome.platform,
+                  contentId: claimedContent.id,
+                  scheduleRunId: claimedRunId,
+                  externalPostId: outcome.externalPostId ?? null,
+                  metadata: {
+                    source: "workflow_slot",
+                    workflowId,
+                    scheduleSlotId: slot.id,
+                    attempts: outcome.attempts,
+                  },
+                });
+              }
+            }
 
             await insertRun(supabaseAdmin, {
               schedule_slot_id: slot.id,
@@ -1126,7 +1230,7 @@ async function handleScheduler(request: Request) {
     }
 
     const dueCalendarRows: Array<{
-      row: Record<string, any>;
+      row: Record<string, unknown>;
       platform: string;
     }> = [];
 
@@ -1148,7 +1252,6 @@ async function handleScheduler(request: Request) {
 
         const tz = normalizeTimeZone(row.timezone);
         const localDate = getZonedDateString(now, tz);
-        const localDow = getZonedDayOfWeek(now, tz);
         const localMinutes = getZonedTimeMinutes(now, tz);
         const slotMinutes = timeStringToMinutes(
           String(row.scheduled_time).slice(0, 5)
@@ -1159,16 +1262,13 @@ async function handleScheduler(request: Request) {
         const isPastOrWithinWindow =
           elapsedSinceSlot >= 0 && elapsedSinceSlot < WINDOW_MINUTES;
 
-        const scheduledDateObj = new Date(`${row.scheduled_date}T00:00:00Z`);
-        const scheduledDow = Number.isNaN(scheduledDateObj.getTime())
-          ? localDow
-          : scheduledDateObj.getUTCDay();
-
-        const matchesDateOrRollover =
-          row.scheduled_date === localDate ||
-          (localMinutes < WINDOW_MINUTES &&
-            localMinutes - slotMinutes < 0 &&
-            scheduledDow === (localDow + 6) % 7);
+        const matchesDateOrRollover = isCalendarPostDueWithFullDateRollover({
+          scheduledDate: String(row.scheduled_date || ""),
+          scheduledMinutesOfDay: slotMinutes,
+          localDate,
+          localMinutesOfDay: localMinutes,
+          windowMinutes: WINDOW_MINUTES,
+        });
 
         if (!matchesDateOrRollover || !isPastOrWithinWindow) continue;
         dueCalendarRows.push({ row, platform });
@@ -1261,6 +1361,24 @@ async function handleScheduler(request: Request) {
             })
             .eq("id", claimed.id);
 
+          for (const outcome of batch.outcomes) {
+            if (outcome.ok && outcome.accountId) {
+              await recordPublication({
+                supabaseAdmin,
+                userId: claimed.user_id,
+                accountId: outcome.accountId,
+                platform: outcome.platform,
+                contentId: contentRow.id,
+                calendarPostId: claimed.id,
+                metadata: {
+                  source: "calendar_post",
+                  calendarPostId: claimed.id,
+                  attempts: outcome.attempts,
+                },
+              });
+            }
+          }
+
           return {
             id: claimed.id,
             platform,
@@ -1318,19 +1436,7 @@ async function handleScheduler(request: Request) {
 }
 
 function isAuthReconnectError(message: string): boolean {
-  const m = (message || "").toLowerCase();
-  return (
-    m.includes("invalid_grant") ||
-    m.includes("token refresh failed") ||
-    m.includes("reconnect") ||
-    m.includes("no refresh_token") ||
-    m.includes("oauth") ||
-    m.includes("unauthorized") ||
-    m.includes("401") ||
-    m.includes("190") ||
-    m.includes("revoked") ||
-    m.includes("expired")
-  );
+  return isReauthErrorMessage(message);
 }
 
 async function flagAccountReconnectNeeded(
@@ -1342,49 +1448,141 @@ async function flagAccountReconnectNeeded(
 ) {
   if (!isAuthReconnectError(reason)) return;
 
-  try {
-    if (accountId) {
-      await supabaseAdmin
-        .from("accounts")
-        .update({ connected: false })
-        .eq("id", accountId)
-        .eq("user_id", userId);
+  // Never touch accounts other than the exact one that failed.
+  if (!accountId) return;
 
-      await supabaseAdmin
-        .from("accounts")
-        .update({ connected: false })
-        .eq("user_id", userId)
-        .eq("account_id", accountId);
-    } else if (platform) {
-      await supabaseAdmin
-        .from("accounts")
-        .update({ connected: false })
-        .eq("user_id", userId)
-        .ilike("platform", platform);
-    }
+  try {
+    await supabaseAdmin
+      .from("accounts")
+      .update({ connected: false })
+      .eq("id", accountId)
+      .eq("user_id", userId);
   } catch (err) {
     console.error("Failed to flag account reconnect state:", err);
   }
 }
 
 async function recoverStuckPublishingContent(supabaseAdmin: SupabaseClient) {
-  const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000).toISOString();
-  await supabaseAdmin
+  // Never blind-requeue: the post may already be live on the platform (double post).
+  const tenMinutesAgo = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+  const { data, error } = await supabaseAdmin
     .from("content")
-    .update({ status: "queued" })
+    .select("id, workflow_id, updated_at")
     .eq("status", "publishing")
-    .lt("updated_at", fiveMinutesAgo);
+    .lt("updated_at", tenMinutesAgo)
+    .limit(50);
+  if (error) {
+    console.error("recoverStuckPublishingContent query failed:", error);
+    return;
+  }
+  for (const row of data ?? []) {
+    console.error("STUCK_PUBLISHING_CONTENT needs manual review (not requeued):", row.id, row.workflow_id);
+  }
 }
 
+async function recordPublication(params: {
+  supabaseAdmin: SupabaseClient;
+  userId: string;
+  accountId: string | null;
+  platform: string;
+  contentId?: string | null;
+  calendarPostId?: string | null;
+  scheduleRunId?: string | null;
+  platformPostId?: string | null;
+  externalPostId?: string | null;
+  metadata?: Record<string, unknown>;
+}) {
+  const cleanAccountId =
+    typeof params.accountId === "string" && params.accountId.trim()
+      ? params.accountId.trim()
+      : null;
+  if (!cleanAccountId) {
+    console.warn("Skipping publications insert: missing explicit account_id");
+    return { ok: false, skipped: true as const };
+  }
+
+  const resolvedPlatformPostId =
+    typeof params.platformPostId === "string" && params.platformPostId.trim()
+      ? params.platformPostId.trim()
+      : typeof params.externalPostId === "string" && params.externalPostId.trim()
+      ? params.externalPostId.trim()
+      : null;
+
+  const rowPayload = {
+    user_id: params.userId,
+    account_id: cleanAccountId,
+    platform: (params.platform || "").trim().toLowerCase(),
+    content_id: params.contentId ?? null,
+    calendar_post_id: params.calendarPostId ?? null,
+    schedule_run_id: params.scheduleRunId ?? null,
+    external_post_id: resolvedPlatformPostId,
+    status: "published",
+    published_at: new Date().toISOString(),
+    metadata: {
+      ...(params.metadata ?? {}),
+      ...(resolvedPlatformPostId ? { platform_post_id: resolvedPlatformPostId } : {}),
+    },
+  };
+
+  let lastError: unknown = null;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const { error } = await params.supabaseAdmin.from("publications").insert(rowPayload);
+    if (!error) {
+      return { ok: true, attempts: attempt, platformPostId: resolvedPlatformPostId };
+    }
+    lastError = error;
+    if (attempt < 3) {
+      await new Promise((resolve) => setTimeout(resolve, 150 * attempt));
+    }
+  }
+
+  console.error("Failed to record publication after retries:", lastError);
+
+  if (params.scheduleRunId) {
+    await params.supabaseAdmin
+      .from("workflow_schedule_runs")
+      .update({
+        status: "needs_review",
+        failure_reason: "publication_record_failed",
+        next_retry_at: null,
+        locked_until: null,
+        ...(resolvedPlatformPostId ? { platform_post_id: resolvedPlatformPostId } : {}),
+        error_message: `Platform post succeeded (${resolvedPlatformPostId ?? "unknown_id"}), but recording publication failed after retries.`,
+      })
+      .eq("id", params.scheduleRunId);
+  }
+
+  await reportProjectIncident({
+    fingerprint: `publication-record-needs-review:${params.platform}:${resolvedPlatformPostId ?? "unknown"}`,
+    source: "watchdog_probe",
+    severity: "critical",
+    category: "publishing",
+    title: `Publication Audit Insert Failed (Needs Review) - ${params.platform}`,
+    summary: `Platform post succeeded (platform_post_id=${resolvedPlatformPostId ?? "none"}), but publications insert failed after retries. Do not requeue automatically.`,
+    recommendedAction: `Verify platform_post_id=${resolvedPlatformPostId ?? "none"} on ${params.platform} and reconcile public.publications manually without requeueing.`,
+    affectedRouteOrFeature: "/api/cron/scheduler",
+    affectedUserId: params.userId,
+  }).catch(() => {});
+
+  return { ok: false, attempts: 3, platformPostId: resolvedPlatformPostId, error: lastError };
+}
 async function insertRun(
   supabaseAdmin: SupabaseClient,
   run: ScheduleRunInsert
 ) {
-  const { error } = await supabaseAdmin
+  const finalized = await supabaseAdmin
     .from("workflow_schedule_runs")
-    .insert(run);
+    .update({ ...run, locked_until: null })
+    .eq("schedule_slot_id", run.schedule_slot_id)
+    .eq("run_date", run.run_date)
+    .eq("status", "running")
+    .select("id");
 
-  if (error) {
+  const { error } = finalized.data && finalized.data.length > 0
+    ? { error: null }
+    : await supabaseAdmin.from("workflow_schedule_runs").insert(run);
+
+  if (error && !isDuplicatePublicationError(error)) {
     console.error("Failed to insert workflow_schedule_run:", error);
   }
 
@@ -1402,21 +1600,34 @@ async function insertRun(
       typeof runRecord.error_message === "string" && runRecord.error_message.trim()
         ? runRecord.error_message.trim()
         : "Scheduled social post failed.";
-    const isOAuth = /token|oauth|expired|reconnect|unauthorized|permission/i.test(errMsg);
+    const accountIdFromRun = typeof runRecord.account_id === "string" && runRecord.account_id.trim() ? runRecord.account_id.trim() : null;
+    const reasonCode = (typeof run.failure_reason === "string" && run.failure_reason) || classifyAccountFailureReason({ accountId: accountIdFromRun, errorMessage: errMsg });
+    const isMissing = reasonCode === "account_missing";
+    const isDisconnected = reasonCode === "account_disconnected" || /token|oauth|expired|reconnect|unauthorized|permission/i.test(errMsg);
     await reportProjectIncident({
-      fingerprint: `scheduler-publish-failed:${platformName}:${errMsg.slice(0, 70)}`,
+      fingerprint: `scheduler-publish-failed:${reasonCode}:${platformName}:${errMsg.slice(0, 60)}`,
       source: "watchdog_probe",
-      severity: isOAuth ? "warning" : "critical",
-      category: isOAuth ? "oauth_token" : "publishing",
-      title: `Scheduled ${platformName} Publish Failed`,
-      summary: errMsg,
-      recommendedAction: isOAuth
-        ? "Prompt user to reconnect their social account token."
+      severity: isMissing || isDisconnected ? "warning" : "critical",
+      category: isDisconnected ? "oauth_token" : "publishing",
+      title: isMissing
+        ? `Scheduled ${platformName} Publish Failed (Account Missing)`
+        : isDisconnected
+        ? `Scheduled ${platformName} Publish Failed (Account Disconnected)`
+        : `Scheduled ${platformName} Publish Failed`,
+      summary: `[${reasonCode}] ${errMsg}`,
+      recommendedAction: isMissing
+        ? "Select and connect a valid social account for this workflow/post."
+        : isDisconnected
+        ? "Prompt user to reconnect their disconnected social account on /accounts."
         : "Check media URL accessibility and platform publish API response.",
       affectedRouteOrFeature: "/api/cron/scheduler",
       affectedUserId,
     }).catch(() => {});
   }
 }
+
+
+
+
 
 

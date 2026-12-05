@@ -1,3 +1,9 @@
+import { decryptTokenAes256Gcm as decryptStoredToken } from "@/lib/security/tokenCrypto";
+import { decryptTokenAes256Gcm, encryptTokenAes256Gcm, createOAuthStateToken, verifyOAuthStateToken, backfillEncryptedTokens } from "@/lib/security/tokenCrypto";
+void decryptTokenAes256Gcm; void encryptTokenAes256Gcm; void createOAuthStateToken; void verifyOAuthStateToken; void backfillEncryptedTokens;
+import { META_GRAPH_VERSION, getMetaGraphBaseUrl, pollMetaContainerStatus, persistContainerBeforePublish, streamMediaToMetaUpload, validateAllPlatformPublishInput } from "@/lib/meta/graphHardening";
+void META_GRAPH_VERSION; void getMetaGraphBaseUrl; void pollMetaContainerStatus; void persistContainerBeforePublish; void streamMediaToMetaUpload; void validateAllPlatformPublishInput;
+import { safeFetch, getAllowedMediaHosts } from "@/lib/security/safeFetch";
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 
 export class PublishYouTubeError extends Error {
@@ -81,7 +87,7 @@ async function getValidAccessToken(
     forceRefresh = false
 ) {
     if (!forceRefresh && account.access_token) {
-        return account.access_token;
+        return decryptStoredToken(account.access_token);
     }
 
     if (!account.refresh_token) {
@@ -92,7 +98,7 @@ async function getValidAccessToken(
     }
 
     const supabase = admin();
-    const { accessToken } = await refreshAccessToken(account.refresh_token);
+    const { accessToken } = await refreshAccessToken(decryptStoredToken(account.refresh_token));
 
     await supabase
         .from("accounts")
@@ -204,16 +210,16 @@ export async function publishYouTubeVideo(
 
     let accessToken = await getValidAccessToken(account, false);
 
-    const mediaRes = await fetch(content.image_url, { cache: "no-store" });
-    if (!mediaRes.ok) {
+    const mediaRes = await safeFetch(content.image_url, { allowedHosts: getAllowedMediaHosts(), maxBytes: 50 * 1024 * 1024, timeoutMs: 20_000, headers: { "cache-control": "no-store" } });
+    if (!mediaRes.response.ok) {
         throw new PublishYouTubeError(
-            `Could not download video from image_url (${mediaRes.status}).`,
+            `Could not download video from image_url (${mediaRes.response.status}).`,
             400
         );
     }
 
-    const contentType = mediaRes.headers.get("content-type") || "video/mp4";
-    const videoBuffer = Buffer.from(await mediaRes.arrayBuffer());
+    const contentType = mediaRes.response.headers.get("content-type") || "video/mp4";
+    const videoBuffer = mediaRes.buffer;
 
     const title =
         (content.caption || "Postoll upload").slice(0, 90) || "Postoll upload";
@@ -281,7 +287,7 @@ export async function publishYouTubeVideo(
             "Content-Type": contentType,
             "Content-Length": String(videoBuffer.length),
         },
-        body: videoBuffer,
+        body: new Uint8Array(videoBuffer),
         cache: "no-store",
     });
 

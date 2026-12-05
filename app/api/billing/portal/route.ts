@@ -1,3 +1,4 @@
+// Auth type: (a) user session via requireAuthenticatedUser
 import { NextRequest, NextResponse } from "next/server";
 import Stripe from "stripe";
 import { requireAuthenticatedUser } from "@/lib/api-guard";

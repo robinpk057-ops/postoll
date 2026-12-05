@@ -1,4 +1,5 @@
-﻿import { NextRequest, NextResponse } from "next/server";
+// Auth type: (a) user session via supabase.auth.getUser + OAuth state
+import { NextRequest, NextResponse } from "next/server";
 import { createClient as createAdminClient } from "@supabase/supabase-js";
 import { createClient as createServerClient } from "@/lib/supabase/server";
 import { linkAccountToWorkflow } from "@/lib/account-guard";
@@ -26,6 +27,17 @@ export async function GET(request: NextRequest) {
       );
     }
 
+    const serverSupabase = await createServerClient();
+    const {
+      data: { user },
+    } = await serverSupabase.auth.getUser();
+
+    if (!user?.id) {
+      return NextResponse.redirect(new URL("/login", SITE));
+    }
+
+    const targetUserId = user.id;
+
     let decodedState: { userId?: string; workflowId?: string } | null = null;
     if (state) {
       try {
@@ -37,25 +49,10 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    let targetUserId: string | null = null;
-    try {
-      const serverSupabase = await createServerClient();
-      const {
-        data: { user },
-      } = await serverSupabase.auth.getUser();
-      if (user?.id) {
-        targetUserId = user.id;
-      }
-    } catch (e) {
-      console.warn("Could not read server Supabase session in TikTok callback:", e);
-    }
-
-    if (!targetUserId && typeof decodedState?.userId === "string") {
-      targetUserId = decodedState.userId;
-    }
-
-    if (!targetUserId) {
-      return NextResponse.redirect(new URL("/login", SITE));
+    if (decodedState?.userId && decodedState.userId !== targetUserId) {
+      return NextResponse.redirect(
+        new URL("/accounts?error=state_mismatch", SITE)
+      );
     }
 
     const supabaseUrl =
@@ -143,7 +140,20 @@ export async function GET(request: NextRequest) {
         ? decodedState.workflowId
         : undefined;
 
-    if (!targetWorkflowId) {
+    if (targetWorkflowId) {
+      const { data: ownedWf } = await supabaseAdmin
+        .from("workflows")
+        .select("id")
+        .eq("id", targetWorkflowId)
+        .eq("user_id", targetUserId)
+        .maybeSingle();
+
+      if (!ownedWf) {
+        return NextResponse.redirect(
+          new URL("/accounts?error=workflow_forbidden", SITE)
+        );
+      }
+    } else {
       const { data: firstWorkflow } = await supabaseAdmin
         .from("workflows")
         .select("id")

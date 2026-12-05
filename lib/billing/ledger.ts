@@ -1,7 +1,8 @@
-﻿import "server-only";
+import "server-only";
 
 import { createServiceRoleClient } from "@/lib/security/guards";
 import { PLAN_CONFIGS, getPlanConfig, type PlanTier } from "@/lib/plans";
+import { grantCredits } from "@/lib/billing/credits";
 
 export type BillingCycle = "monthly" | "yearly";
 export type SubscriptionStatus = "active" | "past_due" | "canceled" | "expired" | "paused";
@@ -394,30 +395,31 @@ export async function grantPlanCreditsForBillingEvent(params: {
     return { granted: 0, newBalance: null };
   }
 
-  const { data: prof } = await adminDb
-    .from("profiles")
-    .select("credits")
-    .eq("id", params.userId)
-    .maybeSingle();
-
-  const currentCredits = Number(prof?.credits ?? 0);
-  const nextCredits = (Number.isFinite(currentCredits) ? currentCredits : 0) + grantAmount;
-
-  const { error: updErr } = await adminDb
-    .from("profiles")
-    .update({ credits: nextCredits })
-    .eq("id", params.userId);
+  const creditRes = await grantCredits({
+    userId: params.userId,
+    amount: grantAmount,
+    ref: creditEventId,
+    reason: `plan_grant:${params.planTier}`,
+    note: `Plan credits for ${params.planTier} (${params.eventKey})`,
+  });
 
   await adminDb
     .from("payment_webhook_events")
     .update({
-      status: updErr ? "error" : "processed",
+      status: creditRes.ok ? "processed" : "error",
       processed_at: new Date().toISOString(),
     })
     .eq("provider", "credit_grant")
     .eq("event_id", creditEventId);
 
-  return updErr ? { granted: 0, newBalance: null } : { granted: grantAmount, newBalance: nextCredits };
+  if (!creditRes.ok) {
+    return { granted: 0, newBalance: null };
+  }
+
+  return {
+    granted: creditRes.idempotent ? 0 : grantAmount,
+    newBalance: typeof creditRes.balanceAfter === "number" ? creditRes.balanceAfter : null,
+  };
 }
 
 export async function enforceExpiredSubscriptions(): Promise<{

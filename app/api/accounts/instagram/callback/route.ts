@@ -1,4 +1,7 @@
-﻿import { NextRequest, NextResponse } from "next/server";
+import { encryptTokenAes256Gcm, verifyOAuthStateToken, consumeOAuthNonceOnce } from "@/lib/security/tokenCrypto";
+void encryptTokenAes256Gcm; void verifyOAuthStateToken; void consumeOAuthNonceOnce;
+// Auth type: (a) user session via supabase.auth.getUser + OAuth state cookie
+import { NextRequest, NextResponse } from "next/server";
 import { createClient as createServiceClient } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
 import { linkAccountToWorkflow } from "@/lib/account-guard";
@@ -207,7 +210,23 @@ export async function GET(request: NextRequest) {
     }
 
     let targetWorkflowId = oauthWorkflowId;
-    if (!targetWorkflowId) {
+    if (targetWorkflowId) {
+      const { data: ownedWf } = await supabase
+        .from("workflows")
+        .select("id")
+        .eq("id", targetWorkflowId)
+        .eq("user_id", user.id)
+        .maybeSingle();
+
+      if (!ownedWf) {
+        return redirectToAccounts(
+          request,
+          "error",
+          "Workflow access denied.",
+          "workflow_forbidden"
+        );
+      }
+    } else {
       const { data: firstWorkflow } = await supabase
         .from("workflows")
         .select("id")

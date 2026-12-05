@@ -1,6 +1,9 @@
+import { decryptTokenAes256Gcm as decryptStoredToken } from "@/lib/security/tokenCrypto";
+import { decryptTokenAes256Gcm, encryptTokenAes256Gcm, createOAuthStateToken, verifyOAuthStateToken, backfillEncryptedTokens } from "@/lib/security/tokenCrypto";
+import { META_GRAPH_VERSION, getMetaGraphBaseUrl, pollMetaContainerStatus, persistContainerBeforePublish, streamMediaToMetaUpload, validateAllPlatformPublishInput } from "@/lib/meta/graphHardening";
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 
-const GRAPH = "https://graph.facebook.com/v21.0";
+const GRAPH = "https://graph.facebook.com/v25.0";
 
 export type PublishFacebookResult = {
   success: true;
@@ -29,7 +32,7 @@ export class PublishFacebookError extends Error {
 export async function publishFacebookPost(
   userId: string,
   contentId: string,
-  preferredAccountId?: string | null
+  accountId: string
 ): Promise<PublishFacebookResult> {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -65,111 +68,37 @@ export async function publishFacebookPost(
     content.type === "video" ||
     /\.(mp4|mov|webm|m4v|ogg)(\?|$)/i.test(content.image_url || "");
 
-  /*
-   * ------------------------------------------------------------
-   * FIND CONNECTED FACEBOOK ACCOUNT (EXPLICIT ACCOUNT -> WORKFLOW -> FALLBACK)
-   * ------------------------------------------------------------
-   */
-  let account: {
-    id: string;
-    platform: string;
-    account_id: string;
-    account_name: string;
-    access_token: string;
-    connected: boolean;
-  } | null = null;
-
-  if (preferredAccountId) {
-    const { data: byRowId } = await supabaseAdmin
-      .from("accounts")
-      .select("id, platform, account_id, account_name, access_token, connected")
-      .eq("id", preferredAccountId)
-      .eq("user_id", userId)
-      .eq("platform", "facebook")
-      .eq("connected", true)
-      .maybeSingle();
-
-    if (byRowId) {
-      account = byRowId;
-    } else {
-      const { data: byFbAccountId } = await supabaseAdmin
-        .from("accounts")
-        .select("id, platform, account_id, account_name, access_token, connected")
-        .eq("account_id", preferredAccountId)
-        .eq("user_id", userId)
-        .eq("platform", "facebook")
-        .eq("connected", true)
-        .maybeSingle();
-
-      account = byFbAccountId;
-    }
-  }
-
-  if (!account && content.workflow_id) {
-    const { data: linked, error: linkedError } = await supabaseAdmin
-      .from("workflow_accounts")
-      .select(
-        `
-        account_id,
-        accounts (
-          id,
-          platform,
-          account_id,
-          account_name,
-          access_token,
-          connected
-        )
-      `
-      )
-      .eq("workflow_id", content.workflow_id)
-      .eq("platform", "facebook")
-      .limit(1)
-      .maybeSingle();
-
-    if (linkedError) {
-      console.warn(
-        "workflow_accounts facebook lookup failed, falling back:",
-        linkedError.message
-      );
-    } else if (linked?.accounts) {
-      const acc = Array.isArray(linked.accounts)
-        ? linked.accounts[0]
-        : linked.accounts;
-
-      if (acc && acc.connected && acc.access_token) {
-        account = acc;
-      }
-    }
-  }
-
-  if (!account) {
-    const { data: fallback, error: accountError } = await supabaseAdmin
-      .from("accounts")
-      .select("id, platform, account_id, account_name, access_token, connected")
-      .eq("user_id", userId)
-      .eq("platform", "facebook")
-      .eq("connected", true)
-      .limit(1)
-      .maybeSingle();
-
-    if (accountError) {
-      throw new PublishFacebookError(
-        accountError.message || "Unable to load the connected Facebook account.",
-        500,
-        accountError
-      );
-    }
-
-    account = fallback;
-  }
-
-  if (!account || !account.access_token || !account.account_id) {
+  if (!accountId || !accountId.trim()) {
     throw new PublishFacebookError(
-      "No connected Facebook Page found. Reconnect Facebook on /accounts.",
+      "Explicit accountId is required to publish to Facebook.",
       400
     );
   }
 
+  const { data: account, error: accountError } = await supabaseAdmin
+    .from("accounts")
+    .select("id, platform, account_id, account_name, access_token, connected")
+    .eq("id", accountId.trim())
+    .eq("user_id", userId)
+    .eq("platform", "facebook")
+    .eq("connected", true)
+    .maybeSingle();
+
+  if (accountError) {
+    throw new PublishFacebookError(
+      accountError.message || "Unable to load the specified Facebook account.",
+      500,
+      accountError
+    );
+  }
+
+  if (!account || !account.access_token || !account.account_id) {
+    throw new PublishFacebookError(
+      "Specified Facebook account was not found or is disconnected. Reconnect Facebook on /accounts.",
+      400
+    );
+  }
+  account.access_token = decryptStoredToken(String(account.access_token));
   const hashtags = Array.isArray(content.hashtags)
     ? content.hashtags
         .map((t: string) => (String(t).startsWith("#") ? t : `#${t}`))
@@ -182,11 +111,12 @@ export async function publishFacebookPost(
     .filter(Boolean)
     .join("\n\n");
 
-  async function handleGraphFailure(data: any, fallbackMessage: string): Promise<never> {
-    const fbCode = data?.error?.code;
+  async function handleGraphFailure(data: Record<string, unknown> | null | undefined, fallbackMessage: string): Promise<never> {
+    const fbErr = data?.error as { code?: number | string; error_user_msg?: string; message?: string } | undefined;
+    const fbCode = fbErr?.code;
     const rawMsg =
-      data?.error?.error_user_msg ||
-      data?.error?.message ||
+      fbErr?.error_user_msg ||
+      fbErr?.message ||
       fallbackMessage;
 
     if (

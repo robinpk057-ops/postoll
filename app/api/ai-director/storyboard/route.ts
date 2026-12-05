@@ -1,5 +1,15 @@
-﻿import { NextRequest, NextResponse } from "next/server";
+﻿import { safeFetch, getAllowedMediaHosts } from "@/lib/security/safeFetch";
+// Auth type: (a) user session via requireAuthenticatedUser
+import { NextRequest, NextResponse } from "next/server";
 import { GoogleGenAI, Type, Schema, Part } from "@google/genai";
+import { z } from "zod";
+import { requireAuthenticatedUser } from "@/lib/api-guard";
+import {
+  CREDIT_COSTS,
+  estimateGeminiTextCostUsd,
+  logApiCost,
+  withCredits,
+} from "@/lib/billing/credits";
 import type { WorkflowDirectorSettings } from "@/app/types/ai-director";
 
 export interface MicroBeatDetail {
@@ -37,6 +47,60 @@ export interface StoryboardPlan {
   hashtags: string[];
   scenes: StoryboardScene[];
 }
+
+const referenceAssetSchema = z
+  .object({
+    url: z.string().trim().max(4_000_000).optional(),
+    kind: z.string().trim().max(100).optional(),
+    label: z.string().trim().max(200).optional(),
+    lockAcrossRuns: z.boolean().optional(),
+  })
+  .passthrough();
+
+const recentAngleSchema = z
+  .object({
+    date: z.string().trim().max(40).optional(),
+    hook: z.string().trim().max(500).optional(),
+    angleSummary: z.string().trim().max(1000).optional(),
+  })
+  .passthrough();
+
+const directorSettingsSchema = z
+  .object({
+    content_format: z.string().trim().min(1).max(100),
+    visual_style: z.string().trim().min(1).max(200),
+    audio_mode: z.string().trim().max(100).optional().default("voice_and_music"),
+    aspect_ratio: z.string().trim().max(40).optional().default("9:16"),
+    duration_seconds: z.union([z.number(), z.string()]).optional().default(30),
+    voice_config: z
+      .object({
+        language: z.string().trim().max(32).optional(),
+        preset: z.string().trim().max(100).optional(),
+      })
+      .passthrough()
+      .optional(),
+    detailed_brief: z
+      .object({
+        goal: z.string().trim().max(1500).optional(),
+        coreIdea: z.string().trim().max(2000).optional(),
+        charactersAndTone: z.string().trim().max(2000).optional(),
+        pacingAndCta: z.string().trim().max(1500).optional(),
+        storyArcNotes: z.string().trim().max(2000).optional(),
+        avoidRules: z.string().trim().max(1500).optional(),
+      })
+      .passthrough()
+      .optional(),
+    style_blueprint: z.unknown().optional(),
+    reference_assets: z.array(referenceAssetSchema).max(12).optional(),
+    recent_angles: z.array(recentAngleSchema).max(40).optional(),
+  })
+  .passthrough();
+
+const storyboardBodySchema = z
+  .object({
+    settings: directorSettingsSchema,
+  })
+  .strict();
 
 const storyboardResponseSchema: Schema = {
   type: Type.OBJECT,
@@ -135,7 +199,11 @@ function resolveVoiceToggle(settings: WorkflowDirectorSettings): boolean {
   if (typeof raw.dialogue_enabled === "boolean") {
     return raw.dialogue_enabled;
   }
-  if (settings.audio_mode === "none" || settings.audio_mode === "music_only" || String(settings.audio_mode) === "silent") {
+  if (
+    settings.audio_mode === "none" ||
+    settings.audio_mode === "music_only" ||
+    String(settings.audio_mode) === "silent"
+  ) {
     if (raw.user_disabled_voice === true) return false;
   }
   return settings.audio_mode !== "none";
@@ -157,11 +225,12 @@ async function loadReferenceImageParts(
         }
         continue;
       }
-      const res = await fetch(ref.url);
-      if (!res.ok) continue;
-      const mimeType = res.headers.get("content-type") || "image/jpeg";
+      if (!ref.url.startsWith("https://")) continue;
+      const res = await safeFetch(ref.url, { allowedHosts: getAllowedMediaHosts(), maxBytes: 15 * 1024 * 1024, timeoutMs: 12_000 });
+      if (!res.response.ok) continue;
+      const mimeType = res.response.headers.get("content-type") || "image/jpeg";
       if (!mimeType.startsWith("image/")) continue;
-      const buf = Buffer.from(await res.arrayBuffer());
+      const buf = res.buffer;
       parts.push({
         inlineData: {
           mimeType,
@@ -252,71 +321,116 @@ function buildStoryboardPrompt(
 }
 
 export async function POST(req: NextRequest) {
+  const auth = await requireAuthenticatedUser(req, {
+    routeName: "ai-director-storyboard",
+    maxRequests: 20,
+    windowMs: 60_000,
+  });
+  if (!auth.ok) return auth.response;
+
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) {
+    return NextResponse.json(
+      { error: "GEMINI_API_KEY is not configured on the server." },
+      { status: 500 }
+    );
+  }
+
+  const rawBody: unknown = await req.json().catch(() => null);
+  const parsed = storyboardBodySchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: "Invalid request payload.", details: parsed.error.flatten() },
+      { status: 400 }
+    );
+  }
+
+  const creditCost = CREDIT_COSTS.storyboard;
+  const debitRef = `ai-director-storyboard:${auth.user.id}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
+
   try {
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey) {
-      return NextResponse.json(
-        { error: "GEMINI_API_KEY is not configured on the server." },
-        { status: 500 }
-      );
-    }
+    const execResult = await withCredits(
+      auth.user.id,
+      creditCost,
+      debitRef,
+      async () => {
+        const settings = parsed.data.settings as unknown as WorkflowDirectorSettings;
+        const voiceEnabled = resolveVoiceToggle(settings);
+        const lockedRefs = (settings.reference_assets || []).filter(
+          (a) => a.lockAcrossRuns && a.kind !== "style_example"
+        );
 
-    const body = await req.json();
-    const settings: WorkflowDirectorSettings | undefined = body?.settings;
+        const model = "gemini-2.5-flash";
+        const ai = new GoogleGenAI({ apiKey });
+        const promptText = buildStoryboardPrompt(settings, voiceEnabled);
+        const imageParts = await loadReferenceImageParts(lockedRefs);
 
-    if (!settings || !settings.content_format || !settings.visual_style) {
-      return NextResponse.json(
-        { error: "Invalid request: 'settings' with content_format and visual_style is required." },
-        { status: 400 }
-      );
-    }
+        const contents =
+          imageParts.length > 0 ? [...imageParts, promptText] : promptText;
 
-    const voiceEnabled = resolveVoiceToggle(settings);
-    const lockedRefs = (settings.reference_assets || []).filter(
-      (a) => a.lockAcrossRuns && a.kind !== "style_example"
+        const response = await ai.models.generateContent({
+          model,
+          contents,
+          config: {
+            responseMimeType: "application/json",
+            responseSchema: storyboardResponseSchema,
+            temperature: 0.65,
+          },
+        });
+
+        const rawText = response.text;
+        if (!rawText) {
+          return {
+            success: false as const,
+            error: "Gemini returned an empty storyboard response.",
+            status: 502,
+          };
+        }
+
+        const usage = (response as unknown as { usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number } }).usageMetadata;
+        const estCost = estimateGeminiTextCostUsd({
+          model,
+          inputTokens: usage?.promptTokenCount,
+          outputTokens: usage?.candidatesTokenCount,
+        });
+
+        await logApiCost({
+          userId: auth.user.id,
+          provider: `google:${model}`,
+          endpoint: "/api/ai-director/storyboard",
+          estimatedCostUsd: estCost || 0.005,
+          creditsCharged: 0,
+          metadata: {
+            refImages: imageParts.length,
+            durationSeconds: Number(settings.duration_seconds) === 30 ? 30 : 15,
+          },
+        });
+
+        const storyboard: StoryboardPlan = JSON.parse(rawText);
+        storyboard.voiceAndDialogueToggleState = voiceEnabled ? "ENABLED" : "DISABLED";
+        storyboard.scenes = (storyboard.scenes || []).map((scene) => ({
+          ...scene,
+          voiceAndDialogueStatus: voiceEnabled ? "ON" : "OFF",
+        }));
+
+        return {
+          success: true as const,
+          storyboard,
+        };
+      },
+      { endpoint: "/api/ai-director/storyboard", provider: "gemini" }
     );
 
-    const ai = new GoogleGenAI({ apiKey });
-    const promptText = buildStoryboardPrompt(settings, voiceEnabled);
-    const imageParts = await loadReferenceImageParts(lockedRefs);
-
-    const contents =
-      imageParts.length > 0 ? [...imageParts, promptText] : promptText;
-
-    const response = await ai.models.generateContent({
-      model: "gemini-2.5-flash",
-      contents,
-      config: {
-        responseMimeType: "application/json",
-        responseSchema: storyboardResponseSchema,
-        temperature: 0.65,
-      },
-    });
-
-    const rawText = response.text;
-    if (!rawText) {
-      return NextResponse.json(
-        { error: "Gemini returned an empty storyboard response." },
-        { status: 502 }
-      );
+    if (!execResult.ok) {
+      return execResult.response;
     }
-
-    const storyboard: StoryboardPlan = JSON.parse(rawText);
-    storyboard.voiceAndDialogueToggleState = voiceEnabled ? "ENABLED" : "DISABLED";
-    storyboard.scenes = (storyboard.scenes || []).map((scene) => ({
-      ...scene,
-      voiceAndDialogueStatus: voiceEnabled ? "ON" : "OFF",
-    }));
 
     return NextResponse.json({
       ok: true,
-      storyboard,
+      storyboard: execResult.data.storyboard,
     });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Failed to generate storyboard.";
-    console.error("[POST /api/ai-director/storyboard] error:", message);
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }
-
-

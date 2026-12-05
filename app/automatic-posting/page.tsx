@@ -375,9 +375,7 @@ export default function AutomaticPostingPage() {
         ? ((accountsRes as { accounts: ConnectedAccount[] }).accounts)
         : [];
       setConnectedAccounts(accts);
-      setSelectedAccountIds((prev) =>
-        prev.length > 0 ? prev : accts.map((a) => a.id)
-      );
+      setSelectedAccountIds((prev) => prev.filter((id) => accts.some((a) => a.id === id)));
 
       if (Array.isArray(jobsRes.data)) {
         setRecentJobs(jobsRes.data as GeneratedJobItem[]);
@@ -786,7 +784,7 @@ async function handleCombineClipsAndPublish(job: GeneratedJobItem) {
         `Publishing Mode: ${
           autoPublish ? "Publish video automatically" : "Ask approval before posting"
         }`,
-        `Target Account IDs: ${selectedAccountIds.join(", ") || "All connected"}`,
+        `Target Account IDs: ${selectedAccountIds.join(", ") || "None selected"}`,
         creativeNotes.trim() ? `Creative Notes: ${creativeNotes.trim()}` : "",
         coreConcept.trim() ? `Core Concept: ${coreConcept.trim()}` : "",
         photoUsageRule.trim() ? `Image Usage Rule: ${photoUsageRule.trim()}` : "",
@@ -1957,7 +1955,7 @@ async function handleCombineClipsAndPublish(job: GeneratedJobItem) {
                   state: "Assembling Output",
                 },
                 {
-                  app: `Target Channels (${selectedAccountIds.length || connectedAccounts.length || 0})`,
+                  app: `Target Channels (${selectedAccountIds.length})`,
                   state: autoPublish ? "Auto-Post Queue" : "Approval Queue",
                 },
               ].map((node, idx) => (
@@ -2507,6 +2505,7 @@ async function handleCombineClipsAndPublish(job: GeneratedJobItem) {
     </AppShell>
   );
 }
+
 
 
 

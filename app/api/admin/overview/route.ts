@@ -1,11 +1,22 @@
+// Auth type: (a) user session (admin-only via verifyAdminRequest)
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
+import { checkRateLimit, getClientIp } from "@/lib/security";
 import {
   createServiceRoleClient,
   verifyAdminRequest,
 } from "@/lib/security/guards";
 
-export async function GET() {
+export async function GET(request: Request) {
+  const ip = getClientIp(request.headers);
+  const rl = await checkRateLimit(`admin-overview:${ip}`, 60, 60_000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: "Too many requests. Please slow down." },
+      { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
+    );
+  }
+
   const auth = await verifyAdminRequest();
   if (!auth.ok) {
     return NextResponse.json({ error: auth.error }, { status: auth.status });

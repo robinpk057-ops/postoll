@@ -1,6 +1,16 @@
-﻿import { NextRequest, NextResponse } from "next/server";
+// Auth type: (a) user session via supabase.auth.getUser
+import { NextRequest, NextResponse } from "next/server";
 import { createClient as createAdminClient } from "@supabase/supabase-js";
+import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
+import { checkRateLimit, getClientIp } from "@/lib/security";
+
+const jobPatchSchema = z
+  .object({
+    action: z.enum(["pause", "resume"]).optional(),
+    feedback: z.string().trim().max(1000).optional(),
+  })
+  .strict();
 
 function getAdminSupabase() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -16,14 +26,28 @@ export async function PATCH(
   context: { params: Promise<{ jobId: string }> }
 ) {
   try {
+    const ip = getClientIp(req.headers);
+    const rl = await checkRateLimit(`ai-director-job-patch:${ip}`, 40, 60_000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: "Too many requests. Please slow down." },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
+      );
+    }
+
     const { jobId } = await context.params;
-    if (!jobId) {
+    if (!jobId || jobId.length > 128) {
       return NextResponse.json({ error: "Missing jobId" }, { status: 400 });
     }
 
-    const body = await req.json().catch(() => ({}));
-    const action = String(body?.action || "pause").toLowerCase();
-    const feedback = typeof body?.feedback === "string" ? body.feedback.trim() : "";
+    const rawBody: unknown = await req.json().catch(() => ({}));
+    const parsed = jobPatchSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return NextResponse.json({ error: "Invalid request payload" }, { status: 400 });
+    }
+
+    const action = parsed.data.action || "pause";
+    const feedback = parsed.data.feedback || "";
 
     const supabase = await createClient();
     const {
@@ -45,7 +69,8 @@ export async function PATCH(
       .maybeSingle();
 
     if (fetchErr) {
-      return NextResponse.json({ error: fetchErr.message }, { status: 500 });
+      console.error("job PATCH fetch error:", fetchErr);
+      return NextResponse.json({ error: "Failed to load job." }, { status: 500 });
     }
     if (!existingJob) {
       return NextResponse.json({ error: "Job not found" }, { status: 404 });
@@ -76,12 +101,12 @@ export async function PATCH(
         .single();
 
       if (upErr) {
-        return NextResponse.json({ error: upErr.message }, { status: 500 });
+        console.error("job resume error:", upErr);
+        return NextResponse.json({ error: "Failed to resume job." }, { status: 500 });
       }
       return NextResponse.json({ ok: true, job: updatedJob });
     }
 
-    // Pause ONLY this specific content item and capture user feedback for future generations
     const nextSb = {
       ...currentSb,
       paused: true,
@@ -106,10 +131,10 @@ export async function PATCH(
       .single();
 
     if (pauseErr) {
-      return NextResponse.json({ error: pauseErr.message }, { status: 500 });
+      console.error("job pause error:", pauseErr);
+      return NextResponse.json({ error: "Failed to pause job." }, { status: 500 });
     }
 
-    // Prevent only this content row from auto-publishing if already queued
     if (existingJob.output_post_id) {
       await db
         .from("content")
@@ -118,27 +143,30 @@ export async function PATCH(
         .eq("user_id", user.id);
     }
 
-    // Feed user suggestion/feedback into workflow memory so Production Manager applies it from next run onwards
     if (feedback && existingJob.workflow_id) {
       const { data: wf } = await db
         .from("workflows")
-        .select("recent_angles")
+        .select("id, recent_angles")
         .eq("id", existingJob.workflow_id)
+        .eq("user_id", user.id)
         .maybeSingle();
 
-      const prevAngles = Array.isArray(wf?.recent_angles) ? wf.recent_angles : [];
-      const feedbackLearning = {
-        date: new Date().toISOString().slice(0, 10),
-        hook: "USER FEEDBACK & MANAGER DIRECTIVE (APPLY NEXT GENERATION ONWARDS)",
-        angleSummary: feedback,
-      };
+      if (wf) {
+        const prevAngles = Array.isArray(wf.recent_angles) ? wf.recent_angles : [];
+        const feedbackLearning = {
+          date: new Date().toISOString().slice(0, 10),
+          hook: "USER FEEDBACK & MANAGER DIRECTIVE (APPLY NEXT GENERATION ONWARDS)",
+          angleSummary: feedback,
+        };
 
-      await db
-        .from("workflows")
-        .update({
-          recent_angles: [...prevAngles, feedbackLearning].slice(-30),
-        })
-        .eq("id", existingJob.workflow_id);
+        await db
+          .from("workflows")
+          .update({
+            recent_angles: [...prevAngles, feedbackLearning].slice(-30),
+          })
+          .eq("id", wf.id)
+          .eq("user_id", user.id);
+      }
     }
 
     return NextResponse.json({
@@ -147,19 +175,30 @@ export async function PATCH(
       feedbackCaptured: Boolean(feedback),
     });
   } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "Failed to update content pause state.";
-    return NextResponse.json({ error: message }, { status: 500 });
+    console.error("job PATCH error:", err);
+    return NextResponse.json(
+      { error: "Failed to update content pause state." },
+      { status: 500 }
+    );
   }
 }
 
 export async function DELETE(
-  _req: NextRequest,
+  req: NextRequest,
   context: { params: Promise<{ jobId: string }> }
 ) {
   try {
+    const ip = getClientIp(req.headers);
+    const rl = await checkRateLimit(`ai-director-job-delete:${ip}`, 30, 60_000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: "Too many requests. Please slow down." },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
+      );
+    }
+
     const { jobId } = await context.params;
-    if (!jobId) {
+    if (!jobId || jobId.length > 128) {
       return NextResponse.json({ error: "Missing jobId" }, { status: 400 });
     }
 
@@ -183,7 +222,8 @@ export async function DELETE(
       .maybeSingle();
 
     if (fetchErr) {
-      return NextResponse.json({ error: fetchErr.message }, { status: 500 });
+      console.error("job DELETE fetch error:", fetchErr);
+      return NextResponse.json({ error: "Failed to load job." }, { status: 500 });
     }
 
     if (!existingJob) {
@@ -205,13 +245,16 @@ export async function DELETE(
       .eq("user_id", user.id);
 
     if (delErr) {
-      return NextResponse.json({ error: delErr.message }, { status: 500 });
+      console.error("job DELETE error:", delErr);
+      return NextResponse.json({ error: "Failed to delete generated script." }, { status: 500 });
     }
 
     return NextResponse.json({ ok: true, deletedJobId: jobId });
   } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "Failed to delete generated script.";
-    return NextResponse.json({ error: message }, { status: 500 });
+    console.error("job DELETE error:", err);
+    return NextResponse.json(
+      { error: "Failed to delete generated script." },
+      { status: 500 }
+    );
   }
 }
