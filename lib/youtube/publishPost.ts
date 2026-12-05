@@ -98,7 +98,7 @@ async function getValidAccessToken(
     }
 
     const supabase = admin();
-    const { accessToken } = await refreshAccessToken(account.refresh_token);
+    const { accessToken } = await refreshAccessToken(decryptStoredToken(account.refresh_token));
 
     await supabase
         .from("accounts")
