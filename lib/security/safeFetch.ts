@@ -129,7 +129,7 @@ async function assertTargetSafe(urlObj: URL, allowedHosts: readonly string[]): P
   if (!isHostAllowed(urlObj.hostname, allowedHosts)) {
     throw new Error("Target host is not in the allowlist.");
   }
-  if (isBlockedIpAddress(urlObj.hostname)) {
+  if (net.isIP(urlObj.hostname) && isBlockedIpAddress(urlObj.hostname)) {
     throw new Error("Target IP address is blocked.");
   }
 
