@@ -6,6 +6,7 @@ import { sendWatchdogAlertEmail } from "@/lib/watchdog/mailer";
 import { enforceExpiredSubscriptions } from "@/lib/billing/ledger";
 import { resolveStaleRunningRow } from "@/lib/scheduler/reliability";
 import { verifyCronSecret } from "@/lib/security/cron";
+import { findMissedSlots } from "@/lib/watchdog/missedSlots";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -183,6 +184,54 @@ async function handleWatchdog(req: NextRequest) {
   } catch (e) {
     warnings.push(`overdue_scheduled_content error: ${e instanceof Error ? e.message : "unknown"}`);
   }
+  checksRun.push("missed_schedule_slots");
+  try {
+    const { data: slotRows, error: slotErr } = await supabase
+      .from("workflow_schedule_slots")
+      .select("id, workflow_id, day_of_week, post_time, enabled")
+      .eq("enabled", true)
+      .limit(500);
+    if (slotErr) {
+      warnings.push(`missed_schedule_slots skipped: ${slotErr.message}`);
+    } else if (slotRows && slotRows.length > 0) {
+      const wfIds = Array.from(new Set(slotRows.map((r) => r.workflow_id)));
+      const dayAgo = new Date(now.getTime() - 36 * 60 * 60 * 1000).toISOString();
+      const [wfRes, setRes, runRes] = await Promise.all([
+        supabase.from("workflows").select("id, active, name").in("id", wfIds),
+        supabase.from("workflow_settings").select("workflow_id, timezone").in("workflow_id", wfIds),
+        supabase.from("workflow_schedule_runs").select("schedule_slot_id, run_date").in("workflow_id", wfIds).gte("created_at", dayAgo).limit(2000),
+      ]);
+      if (wfRes.error || setRes.error || runRes.error) {
+        warnings.push(`missed_schedule_slots lookup failed: ${(wfRes.error || setRes.error || runRes.error)?.message}`);
+      } else {
+        const tzMap = new Map<string, string | null>((setRes.data ?? []).map((r) => [r.workflow_id as string, r.timezone as string | null]));
+        const missed = findMissedSlots({
+          now,
+          slots: slotRows,
+          workflows: wfRes.data ?? [],
+          timezoneByWorkflow: tzMap,
+          runs: runRes.data ?? [],
+        });
+        const nameById = new Map((wfRes.data ?? []).map((w) => [w.id as string, (w as { name?: string }).name ?? w.id]));
+        for (const m of missed) {
+          incidents.push({
+            fingerprint: `publishing:missed_schedule_slot:${m.slotId}:${m.runDate}`,
+            source: "watchdog_probe",
+            severity: "critical",
+            category: "publishing",
+            title: `Scheduled slot never ran: ${nameById.get(m.workflowId)} (${m.minutesLate} min late)`,
+            summary: `An enabled slot for workflow ${m.workflowId} was due on ${m.runDate} but no run was created. The user's post was not published and no error was recorded.`,
+            recommendedAction:
+              "Check the plan limit (Creator allows 1 active workflow), that the workflow is active and has linked accounts, and that cron-job.org is calling /api/cron/scheduler.",
+            affectedRouteOrFeature: "/api/cron/scheduler",
+          });
+        }
+      }
+    }
+  } catch (e) {
+    warnings.push(`missed_schedule_slots error: ${e instanceof Error ? e.message : "unknown"}`);
+  }
+
   checksRun.push("stale_running_locked_rows");
   try {
     const nowIso = now.toISOString();
