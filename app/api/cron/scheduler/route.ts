@@ -9,6 +9,7 @@ import {
   SupabaseClient,
 } from "@supabase/supabase-js";
 import { getPlanConfig } from "@/lib/plans";
+import { claimSlotRun } from "@/lib/scheduler/claimRun";
 
 import {
   publishInstagramPost,
@@ -726,7 +727,7 @@ async function handleScheduler(request: Request) {
           runDate: getZonedDateString(now, timezone),
         });
       }
-      void Promise.resolve(supabaseAdmin.rpc("claim_due_schedule_runs", { p_batch_size: 20, p_lock_seconds: 120 })).catch(() => null);
+      // Run claiming is done per slot by claimSlotRun (insert-first).
 
 
       const settledSlots = await runWithConcurrencyLimit(
@@ -763,6 +764,15 @@ async function handleScheduler(request: Request) {
 
 
 
+          const claimedRunId = await claimSlotRun(supabaseAdmin, slot.id, workflowId, runDate);
+          if (!claimedRunId) {
+            return {
+              scheduleSlotId: slot.id,
+              workflowId,
+              status: "skipped",
+              detail: "Slot already claimed or completed for today.",
+            };
+          }
           let queuedContent: {
             id: string;
             type: string;
@@ -1469,12 +1479,21 @@ async function flagAccountReconnectNeeded(
 }
 
 async function recoverStuckPublishingContent(supabaseAdmin: SupabaseClient) {
-  const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000).toISOString();
-  await supabaseAdmin
+  // Never blind-requeue: the post may already be live on the platform (double post).
+  const tenMinutesAgo = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+  const { data, error } = await supabaseAdmin
     .from("content")
-    .update({ status: "queued" })
+    .select("id, workflow_id, updated_at")
     .eq("status", "publishing")
-    .lt("updated_at", fiveMinutesAgo);
+    .lt("updated_at", tenMinutesAgo)
+    .limit(50);
+  if (error) {
+    console.error("recoverStuckPublishingContent query failed:", error);
+    return;
+  }
+  for (const row of data ?? []) {
+    console.error("STUCK_PUBLISHING_CONTENT needs manual review (not requeued):", row.id, row.workflow_id);
+  }
 }
 
 async function recordPublication(params: {
@@ -1567,9 +1586,17 @@ async function insertRun(
   supabaseAdmin: SupabaseClient,
   run: ScheduleRunInsert
 ) {
-  const { error } = await supabaseAdmin
+  const finalized = await supabaseAdmin
     .from("workflow_schedule_runs")
-    .insert(run);
+    .update({ ...run, locked_until: null })
+    .eq("schedule_slot_id", run.schedule_slot_id)
+    .eq("run_date", run.run_date)
+    .eq("status", "running")
+    .select("id");
+
+  const { error } = finalized.data && finalized.data.length > 0
+    ? { error: null }
+    : await supabaseAdmin.from("workflow_schedule_runs").insert(run);
 
   if (error && !isDuplicatePublicationError(error)) {
     console.error("Failed to insert workflow_schedule_run:", error);
