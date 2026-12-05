@@ -1,3 +1,4 @@
+import { decryptTokenAes256Gcm as decryptStoredToken } from "@/lib/security/tokenCrypto";
 import { verifyCronSecret } from "@/lib/security/cron";
 // Auth type: (a) user session via supabase.auth.getUser
 import { NextRequest, NextResponse } from "next/server";
@@ -118,7 +119,7 @@ async function handleAnalyticsSync(req: NextRequest) {
       const key = `${acc.user_id}:${String(acc.platform).toLowerCase()}`;
       if (!accountByUserPlatform.has(key) && acc.access_token) {
         accountByUserPlatform.set(key, {
-          access_token: acc.access_token,
+          access_token: decryptStoredToken(String(acc.access_token)),
           account_id: acc.account_id,
         });
       }
