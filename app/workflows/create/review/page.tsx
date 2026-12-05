@@ -1,5 +1,6 @@
 ﻿"use client";
 
+import { parseCaptionFromDescription } from "@/lib/content/captionFromDescription";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import AppShell from "../../../AppShell";
@@ -454,6 +455,7 @@ export default function ReviewPage() {
         workflow.uploadFiles.length > 0
       ) {
         try {
+          const parsedCaption = parseCaptionFromDescription(workflow.uploadDescription);
           for (const fileUrl of workflow.uploadFiles) {
             const fileType = typeof fileUrl === "string" && (fileUrl as string).match(/\.(mp4|mov|webm|avi)$/i) ? "reel" : "post";
             const { data: contentData, error: contentError } = await supabase
@@ -464,6 +466,9 @@ export default function ReviewPage() {
                 file_url: typeof fileUrl === "string" ? fileUrl : "",
                 image_url: typeof fileUrl === "string" ? fileUrl : "", // <-- Add this line!
                 type: fileType,
+                title: parsedCaption.title,
+                caption: parsedCaption.caption,
+                hashtags: parsedCaption.hashtags,
               })
               .select()
               .single();
