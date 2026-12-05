@@ -200,18 +200,29 @@ export async function handleNeedsReauthAccount(params: {
     .eq("account_id", params.accountId);
 
   const wfIds = Array.from(new Set((waRows ?? []).map((r: { workflow_id: string }) => r.workflow_id).filter(Boolean)));
-  if (wfIds.length > 0) {
+  // Pause only workflows that depend on this account alone. Workflows that also post
+  // through other accounts keep running for those accounts.
+  const soloWfIds: string[] = [];
+  for (const wfId of wfIds) {
+    const { data: others } = await params.supabaseAdmin
+      .from("workflow_accounts")
+      .select("account_id")
+      .eq("workflow_id", wfId)
+      .neq("account_id", params.accountId);
+    if ((others ?? []).length === 0) soloWfIds.push(String(wfId));
+  }
+  if (soloWfIds.length > 0) {
     await params.supabaseAdmin
       .from("workflow_schedule_slots")
       .update({ enabled: false })
-      .in("workflow_id", wfIds);
+      .in("workflow_id", soloWfIds);
   }
 
   if (params.sendEmail) {
     await params.sendEmail(
       params.userId,
       "Action Required: Reconnect your social account",
-      `Your social account (${params.accountId}) requires reconnection (${params.reason}). Affected schedule slots have been paused until reconnected.`
+      `Your social account (${params.accountId}) requires reconnection (${params.reason}). Schedules that depend only on this account have been paused until you reconnect it.`
     ).catch(() => {});
   }
 }

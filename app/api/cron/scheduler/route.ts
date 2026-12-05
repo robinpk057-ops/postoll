@@ -11,6 +11,7 @@ import {
 import { getPlanConfig } from "@/lib/plans";
 import { claimSlotRun } from "@/lib/scheduler/claimRun";
 import { extractExternalPostId } from "@/lib/scheduler/postResult";
+import { isReauthErrorMessage } from "@/lib/scheduler/authErrors";
 
 import {
   publishInstagramPost,
@@ -1435,19 +1436,7 @@ async function handleScheduler(request: Request) {
 }
 
 function isAuthReconnectError(message: string): boolean {
-  const m = (message || "").toLowerCase();
-  return (
-    m.includes("invalid_grant") ||
-    m.includes("token refresh failed") ||
-    m.includes("reconnect") ||
-    m.includes("no refresh_token") ||
-    m.includes("oauth") ||
-    m.includes("unauthorized") ||
-    m.includes("401") ||
-    m.includes("190") ||
-    m.includes("revoked") ||
-    m.includes("expired")
-  );
+  return isReauthErrorMessage(message);
 }
 
 async function flagAccountReconnectNeeded(
@@ -1459,26 +1448,15 @@ async function flagAccountReconnectNeeded(
 ) {
   if (!isAuthReconnectError(reason)) return;
 
-  try {
-    if (accountId) {
-      await supabaseAdmin
-        .from("accounts")
-        .update({ connected: false })
-        .eq("id", accountId)
-        .eq("user_id", userId);
+  // Never touch accounts other than the exact one that failed.
+  if (!accountId) return;
 
-      await supabaseAdmin
-        .from("accounts")
-        .update({ connected: false })
-        .eq("user_id", userId)
-        .eq("account_id", accountId);
-    } else if (platform) {
-      await supabaseAdmin
-        .from("accounts")
-        .update({ connected: false })
-        .eq("user_id", userId)
-        .ilike("platform", platform);
-    }
+  try {
+    await supabaseAdmin
+      .from("accounts")
+      .update({ connected: false })
+      .eq("id", accountId)
+      .eq("user_id", userId);
   } catch (err) {
     console.error("Failed to flag account reconnect state:", err);
   }
