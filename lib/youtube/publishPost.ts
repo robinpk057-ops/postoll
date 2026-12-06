@@ -208,6 +208,13 @@ export async function publishYouTubeVideo(
         throw new PublishYouTubeError("No connected YouTube account.", 400);
     }
 
+    if (/\.(jpe?g|png|webp|gif)(\?|$)/i.test(content.image_url)) {
+        throw new PublishYouTubeError(
+            "YouTube video publishing requires a video file, but this content item only has an image.",
+            400
+        );
+    }
+
     let accessToken = await getValidAccessToken(account, false);
 
     const mediaRes = await safeFetch(content.image_url, { allowedHosts: getAllowedMediaHosts(), maxBytes: 50 * 1024 * 1024, timeoutMs: 20_000, headers: { "cache-control": "no-store" } });
@@ -219,6 +226,12 @@ export async function publishYouTubeVideo(
     }
 
     const contentType = mediaRes.response.headers.get("content-type") || "video/mp4";
+    if (contentType.toLowerCase().startsWith("image/")) {
+        throw new PublishYouTubeError(
+            "YouTube video publishing requires a video file, but this content item only has an image.",
+            400
+        );
+    }
     const videoBuffer = mediaRes.buffer;
 
     const title =

@@ -10,6 +10,11 @@ describe("classifyPublishError", () => {
   it("missing account link is the user's to fix", () => {
     expect(classifyPublishError("youtube", "Missing explicit accountId for platform youtube on content x").code).toBe("account_not_linked");
   });
+  it("YouTube image-only content is a user-side video requirement", () => {
+    const r = classifyPublishError("youtube", "YouTube video publishing requires a video file, but this content item only has an image.");
+    expect(r.category).toBe("user");
+    expect(r.code).toBe("video_required");
+  });
   it("image on a video-only platform", () => {
     expect(classifyPublishError("tiktok", "TikTok only supports video; image/png rejected").code).toBe("video_required");
   });
