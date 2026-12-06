@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import AppShell from "../AppShell";
 import { createClient } from "@/lib/supabase/client";
+import WorkflowHistory, { type HistoryRun } from "./WorkflowHistory";
 import { getPlanConfig, PlanTier } from "@/lib/plans";
 
 type Workflow = {
@@ -74,6 +75,7 @@ export default function WorkflowsPage() {
   const [itemsByWorkflow, setItemsByWorkflow] = useState<
     Record<string, WorkflowContentItem[]>
   >({});
+  const [runsByWorkflow, setRunsByWorkflow] = useState<Record<string, HistoryRun[]>>({});
   const [slotsByWorkflow, setSlotsByWorkflow] = useState<
     Record<string, WorkflowSlotItem[]>
   >({});
@@ -149,7 +151,7 @@ export default function WorkflowsPage() {
     setLoadingDetailsId(workflowId);
 
     try {
-      const [contentRes, slotsRes, scheduleRes, settingsRes] =
+      const [contentRes, slotsRes, scheduleRes, settingsRes, runsRes] =
         await Promise.all([
           supabase
             .from("content")
@@ -158,7 +160,8 @@ export default function WorkflowsPage() {
             )
             .eq("workflow_id", workflowId)
             .order("published_at", { ascending: false, nullsFirst: false })
-            .order("created_at", { ascending: false }),
+            .order("created_at", { ascending: false })
+            .limit(60),
           supabase
             .from("workflow_schedule_slots")
             .select(
@@ -178,6 +181,12 @@ export default function WorkflowsPage() {
             .select("posts_per_day")
             .eq("workflow_id", workflowId)
             .maybeSingle(),
+          supabase
+            .from("workflow_schedule_runs")
+            .select("content_id, status, error_message, created_at, platform_results")
+            .eq("workflow_id", workflowId)
+            .order("created_at", { ascending: false })
+            .limit(100),
         ]);
 
       const items = (contentRes.data || []) as WorkflowContentItem[];
@@ -200,6 +209,10 @@ export default function WorkflowsPage() {
           : distinctBySlotNumber;
 
       setItemsByWorkflow((prev) => ({ ...prev, [workflowId]: items }));
+      setRunsByWorkflow((prev) => ({
+        ...prev,
+        [workflowId]: (runsRes.data || []) as HistoryRun[],
+      }));
       setSlotsByWorkflow((prev) => ({ ...prev, [workflowId]: dailySlots }));
 
       setDraftTimes((prev) => {
@@ -577,106 +590,12 @@ export default function WorkflowsPage() {
                         )}
                       </div>
 
-                      {/* Individual Content Boxes */}
-                      <div>
-                        <h3 className="text-sm font-bold">
-                          Workflow Content History ({items.length})
-                        </h3>
-
-                        {items.length === 0 ? (
-                          <p
-                            className="mt-2 text-xs"
-                            style={{ color: "var(--muted)" }}
-                          >
-                            No content items for this workflow yet.
-                          </p>
-                        ) : (
-                          <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                            {items.map((item) => {
-                              const displayDateObj = new Date(
-                                item.published_at ||
-                                  item.scheduled_at ||
-                                  item.created_at
-                              );
-                              const dateStr = displayDateObj.toLocaleDateString();
-                              const timeStr = displayDateObj.toLocaleTimeString(
-                                [],
-                                {
-                                  hour: "2-digit",
-                                  minute: "2-digit",
-                                }
-                              );
-                              const slotPeriod =
-                                slots[0]?.post_time
-                                  ? String(slots[0].post_time).slice(0, 5)
-                                  : "Scheduled slot";
-                              const textBody = formatContentText(item);
-
-                              return (
-                                <div
-                                  key={item.id}
-                                  className="rounded-xl border p-3.5 text-xs"
-                                  style={{ borderColor: "var(--border)" }}
-                                >
-                                  <div className="flex items-center justify-between gap-2">
-                                    <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-medium capitalize">
-                                      {item.status || "queued"}
-                                    </span>
-                                    <span
-                                      className="text-[11px] capitalize"
-                                      style={{ color: "var(--muted)" }}
-                                    >
-                                      {item.platform || "workflow"}
-                                    </span>
-                                  </div>
-
-                                  <div
-                                    className="mt-2 space-y-0.5 text-[11px]"
-                                    style={{ color: "var(--muted)" }}
-                                  >
-                                    <div>
-                                      {item.published_at
-                                        ? "Posted"
-                                        : "Date/Time"}
-                                      : {dateStr} · {timeStr}
-                                    </div>
-                                    <div>Time period: {slotPeriod}</div>
-                                  </div>
-
-                                  <div
-                                    className="mt-2.5 rounded-lg border p-2.5"
-                                    style={{ borderColor: "var(--border)" }}
-                                  >
-                                    {item.image_url &&
-                                      (isVideoUrl(item.image_url) ? (
-                                        <video
-                                          src={item.image_url}
-                                          controls
-                                          preload="metadata"
-                                          className="mb-2 h-24 w-full rounded object-cover"
-                                        />
-                                      ) : (
-                                        // eslint-disable-next-line @next/next/no-img-element
-                                        <img
-                                          src={item.image_url}
-                                          alt=""
-                                          onError={(e) => {
-                                            e.currentTarget.style.display =
-                                              "none";
-                                          }}
-                                          className="mb-2 h-24 w-full rounded object-cover"
-                                        />
-                                      ))}
-                                    <p className="whitespace-pre-line font-medium">
-                                      {textBody}
-                                    </p>
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        )}
-                      </div>
+                      <WorkflowHistory
+                        items={items}
+                        runs={runsByWorkflow[workflow.id] || []}
+                        createdAt={workflow.created_at}
+                        active={workflow.active}
+                      />
                     </div>
                   )}
                 </div>
