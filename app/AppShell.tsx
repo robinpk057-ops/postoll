@@ -1,6 +1,6 @@
-﻿"use client";
+"use client";
 
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 import Link from "next/link";
 import Sidebar from "@/components/layout/Sidebar";
 import Header from "@/components/layout/Header";
@@ -9,7 +9,25 @@ import { DEFAULT_BANNER_CONTENT, type BannerCmsContent } from "@/lib/cms-default
 const BANNER_TTL_MS = 5 * 60 * 1000;
 let bannerCache: { value: BannerCmsContent; at: number } | null = null;
 
+/** True when a persistent shell (see AppFrame) already wraps the page. */
+export const ShellContext = createContext(false);
+
+/**
+ * Pages still wrap themselves in <AppShell>. When the persistent frame is
+ * already present this becomes a pass-through, so the sidebar and header
+ * stay mounted across navigation instead of re-rendering on every page.
+ */
 export default function AppShell({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
+  const inside = useContext(ShellContext);
+  if (inside) return <>{children}</>;
+  return <ShellView>{children}</ShellView>;
+}
+
+export function ShellView({
   children,
 }: {
   children: React.ReactNode;
