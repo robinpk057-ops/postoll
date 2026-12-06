@@ -396,8 +396,30 @@ export default function SettingsPage() {
             </div>
           )}
 
+          <nav
+            aria-label="Settings sections"
+            className="mb-6 flex gap-2 overflow-x-auto pb-1"
+          >
+            {[
+              ["profile", "Profile"],
+              ["billing", "Plan & billing"],
+              ["password", "Password"],
+              ["delete", "Delete account"],
+            ].map(([id, label]) => (
+              <a
+                key={id}
+                href={`#${id}`}
+                className="shrink-0 rounded-full border px-4 py-1.5 text-xs font-semibold text-neutral-300 transition hover:bg-white/[0.06] hover:text-white"
+                style={{ borderColor: "var(--border)" }}
+              >
+                {label}
+              </a>
+            ))}
+          </nav>
+
           <section
-            className="mb-6 rounded-2xl border p-6"
+            id="profile"
+            className="mb-6 scroll-mt-20 rounded-2xl border p-6"
             style={{ background: "var(--card)", borderColor: "var(--border)" }}
           >
             <h2 className="text-lg font-bold">Profile details</h2>
@@ -477,7 +499,8 @@ export default function SettingsPage() {
           </section>
 
           <section
-            className="mb-6 rounded-2xl border p-6"
+            id="billing"
+            className="mb-6 scroll-mt-20 rounded-2xl border p-6"
             style={{ background: "var(--card)", borderColor: "var(--border)" }}
           >
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -658,7 +681,8 @@ export default function SettingsPage() {
           </section>
 
           <section
-            className="mb-6 rounded-2xl border p-6"
+            id="password"
+            className="mb-6 scroll-mt-20 rounded-2xl border p-6"
             style={{ background: "var(--card)", borderColor: "var(--border)" }}
           >
             <h2 className="text-lg font-bold">Update password</h2>
@@ -787,7 +811,8 @@ export default function SettingsPage() {
           </section>
 
           <section
-            className="rounded-2xl border p-6"
+            id="delete"
+            className="scroll-mt-20 rounded-2xl border p-6"
             style={{
               background: "var(--card)",
               borderColor: "rgba(239, 68, 68, 0.35)",
