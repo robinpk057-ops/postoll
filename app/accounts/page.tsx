@@ -149,6 +149,26 @@ function BrandIcon({ platformId }: { platformId: PlatformId }) {
   }
 }
 
+function AccountsSkeleton() {
+  return (
+    <div className="mx-auto w-full px-4 py-8 sm:px-6 sm:py-10 lg:px-8">
+      <div
+        className="mb-8 h-40 animate-pulse rounded-3xl border"
+        style={{ background: "var(--card)", borderColor: "var(--border)" }}
+      />
+      <div className="grid gap-4 md:grid-cols-2">
+        {Array.from({ length: 6 }).map((_, i) => (
+          <div
+            key={i}
+            className="h-44 animate-pulse rounded-2xl border"
+            style={{ background: "var(--card)", borderColor: "var(--border)" }}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function AccountsContent() {
   const supabase = createClient();
   const searchParams = useSearchParams();
@@ -162,6 +182,7 @@ function AccountsContent() {
   const [loading, setLoading] = useState(true);
   const [connecting, setConnecting] = useState<PlatformId | null>(null);
   const [disconnecting, setDisconnecting] = useState<string | null>(null);
+  const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [mounted, setMounted] = useState(false);
@@ -378,7 +399,16 @@ function AccountsContent() {
   }
 
   if (!mounted) {
-    return null;
+    return <AccountsSkeleton />;
+  }
+
+  function workflowsUsing(account: ConnectedAccount): string[] {
+    const ids = new Set(
+      workflowLinks
+        .filter((l) => l.account_id === account.id)
+        .map((l) => l.workflow_id)
+    );
+    return workflows.filter((w) => ids.has(w.id)).map((w) => w.name);
   }
 
   const plan = getPlanConfig(planTier as PlanTier);
@@ -413,7 +443,7 @@ function AccountsContent() {
             <span className="rounded-full border border-emerald-500/35 bg-emerald-500/15 px-4 py-1.5 text-xs font-bold text-emerald-300">
               {loading
                 ? "Checking connections..."
-                : `${connectedCount} connected · ${plan.name} (up to ${plan.maxWorkflows} ${plan.maxWorkflows === 1 ? "workflow" : "workflows"})`}
+                : `${connectedCount} of ${platforms.length - 1} channels connected · ${plan.name} (up to ${plan.maxWorkflows} ${plan.maxWorkflows === 1 ? "workflow" : "workflows"})`}
             </span>
 
             {workflows.length > 0 && (
@@ -518,22 +548,82 @@ function AccountsContent() {
                         >
                           Account ID: {account.account_id}
                         </p>
+                        {workflowsUsing(account).length > 0 && (
+                          <p
+                            className="mt-1 text-xs"
+                            style={{ color: "var(--muted)" }}
+                          >
+                            Used by: {workflowsUsing(account).join(", ")}
+                          </p>
+                        )}
                       </div>
                     )}
                   </div>
                 </div>
 
-                <div className="mt-5 flex justify-end">
-                  {isConnected && account ? (
+                <div className="mt-5 flex flex-col items-stretch gap-2 sm:items-end">
+                  {platform.id === "x" ? (
                     <button
                       type="button"
-                      onClick={() => handleDisconnect(account)}
-                      disabled={Boolean(disconnecting)}
-                      className="w-full rounded-xl border px-5 py-2.5 text-sm font-semibold transition hover:bg-rose-500/10 hover:text-rose-300 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
+                      disabled
+                      className="w-full cursor-not-allowed rounded-xl border px-5 py-2.5 text-sm font-semibold opacity-60 sm:w-auto"
                       style={{ borderColor: "var(--border)" }}
                     >
-                      {isDisconnecting ? "Disconnecting..." : "Disconnect"}
+                      Coming soon
                     </button>
+                  ) : isConnected && account ? (
+                    confirmingId === account.id ? (
+                      <div
+                        className="w-full rounded-xl border p-3 text-sm sm:max-w-xs"
+                        style={{
+                          borderColor: "rgba(244,63,94,.35)",
+                          background: "rgba(244,63,94,.08)",
+                        }}
+                      >
+                        <p className="font-semibold text-rose-200">
+                          Disconnect {account.account_name}?
+                        </p>
+                        <p
+                          className="mt-1 text-xs leading-5"
+                          style={{ color: "var(--muted)" }}
+                        >
+                          {workflowsUsing(account).length > 0
+                            ? `Posts will stop going to this account from: ${workflowsUsing(account).join(", ")}.`
+                            : "No workflow is using this account."}
+                        </p>
+                        <div className="mt-3 flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setConfirmingId(null);
+                              handleDisconnect(account);
+                            }}
+                            disabled={Boolean(disconnecting)}
+                            className="flex-1 rounded-lg bg-rose-500 px-3 py-2 text-xs font-bold text-white transition hover:bg-rose-400 disabled:opacity-50"
+                          >
+                            Yes, disconnect
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmingId(null)}
+                            className="flex-1 rounded-lg border px-3 py-2 text-xs font-semibold"
+                            style={{ borderColor: "var(--border)" }}
+                          >
+                            Keep
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmingId(account.id)}
+                        disabled={Boolean(disconnecting)}
+                        className="w-full rounded-xl border px-5 py-2.5 text-sm font-semibold transition hover:bg-rose-500/10 hover:text-rose-300 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
+                        style={{ borderColor: "var(--border)" }}
+                      >
+                        {isDisconnecting ? "Disconnecting..." : "Disconnect"}
+                      </button>
+                    )
                   ) : (
                     <button
                       type="button"
