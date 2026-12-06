@@ -1,4 +1,5 @@
 // Auth type: (b) cron secret via verifyCronSecret
+import { buildPlatformResults, PublishBatchError, type PlatformResult } from "@/lib/scheduler/platformResults";
 import { verifyCronSecret } from "@/lib/security/cron";
 import { reportProjectIncident } from "@/lib/watchdog/reportIncident";
 import { isCalendarPostDueWithFullDateRollover, isDuplicatePublicationError, partitionTargetOutcomes, selectEvergreenReuseItem, shouldRetryPublishAttempt } from "@/lib/scheduler/reliability";
@@ -259,6 +260,7 @@ type ScheduleRunInsert = {
   account_id?: string | null;
   user_id?: string | null;
   platform_post_id?: string | null;
+  platform_results?: PlatformResult[] | null;
 };
 
 function classifyAccountFailureReason(params: {
@@ -1181,8 +1183,9 @@ async function runScheduler(request: Request) {
               (acc) => !disconnectedIds.has(acc.account_id as string)
             );
             if (targets.length === 0) {
-              throw new Error(
-                "All accounts for this workflow are disconnected. Reconnect them on /accounts."
+              throw new PublishBatchError(
+                "All accounts for this workflow are disconnected. Reconnect them on /accounts.",
+                buildPlatformResults([], skippedTargets)
               );
             }
             const skippedNotes = skippedTargets.map(
@@ -1198,8 +1201,9 @@ async function runScheduler(request: Request) {
             });
 
             if (batch.succeededCount === 0) {
-              throw new Error(
-                batch.errors.join(" | ") || "All targets failed."
+              throw new PublishBatchError(
+                batch.errors.join(" | ") || "All targets failed.",
+                buildPlatformResults(batch.outcomes, skippedTargets)
               );
             }
 
@@ -1237,6 +1241,7 @@ async function runScheduler(request: Request) {
               run_date: runDate,
               status: "success",
               content_id: claimedContent.id,
+              platform_results: buildPlatformResults(batch.outcomes, skippedTargets),
               failure_reason:
                 batch.failedCount > 0 || skippedNotes.length > 0 ? "partial_failure" : null,
               error_message:
@@ -1270,6 +1275,8 @@ async function runScheduler(request: Request) {
               status: "failed",
               content_id: claimedContent.id,
               error_message: message,
+              platform_results:
+                publishError instanceof PublishBatchError ? publishError.results : null,
             });
 
             return {

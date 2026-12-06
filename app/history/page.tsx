@@ -44,6 +44,16 @@ type ScheduleRunRow = {
   status: string | null;
   error_message: string | null;
   created_at: string;
+  platform_results?: PlatformResultRow[] | null;
+};
+
+type PlatformResultRow = {
+  platform: string;
+  account_id: string | null;
+  status: "posted" | "failed" | "skipped";
+  category: "user" | "system" | null;
+  message: string | null;
+  action: string | null;
 };
 
 type ConnectedAccount = {
@@ -172,7 +182,7 @@ export default function PublishHistoryPage() {
           .eq("enabled", true),
         supabase
           .from("workflow_schedule_runs")
-          .select("workflow_id, content_id, status, error_message, created_at")
+          .select("workflow_id, content_id, status, error_message, created_at, platform_results")
           .in("workflow_id", wfIds)
           .order("created_at", { ascending: false }),
       ]);
@@ -255,7 +265,24 @@ export default function PublishHistoryPage() {
         let statusLabel = "Scheduled";
         let statusTone = "amber";
 
-        if (failedPlatforms.has(platformKey)) {
+        const result = (latestRun?.platform_results || []).find(
+          (r) =>
+            (r.platform || "").toLowerCase() === platformKey &&
+            (!r.account_id || r.account_id === wa.account_id)
+        );
+
+        if (result) {
+          if (result.status === "posted") {
+            statusLabel = "Posted";
+            statusTone = "emerald";
+          } else if (result.status === "skipped") {
+            statusLabel = "Skipped";
+            statusTone = "amber";
+          } else {
+            statusLabel = result.category === "system" ? "Failed (our side)" : "Failed";
+            statusTone = "rose";
+          }
+        } else if (failedPlatforms.has(platformKey)) {
           statusLabel = "Failed";
           statusTone = "rose";
         } else if (rawStatus === "published") {
@@ -274,6 +301,9 @@ export default function PublishHistoryPage() {
           connected: matched ? matched.connected : true,
           statusLabel,
           statusTone,
+          resultMessage: result && result.status !== "posted" ? result.message : null,
+          resultAction: result && result.status !== "posted" ? result.action : null,
+          resultCategory: result ? result.category : null,
         };
       });
 
@@ -572,9 +602,10 @@ export default function PublishHistoryPage() {
                         {item.accountStatuses.map((acc) => (
                           <div
                             key={acc.key}
-                            className="flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs"
+                            className="rounded-lg border px-2.5 py-1.5 text-xs"
                             style={{ borderColor: "var(--border)" }}
                           >
+                           <div className="flex items-center justify-between gap-2">
                             <div className="min-w-0">
                               <span className="font-semibold">
                                 {acc.accountName}
@@ -599,6 +630,18 @@ export default function PublishHistoryPage() {
                             >
                               {acc.statusLabel}
                             </span>
+                           </div>
+                           {acc.resultMessage && (
+                             <p className="mt-1.5 text-[11px] leading-snug" style={{ color: "var(--muted)" }}>
+                               {acc.resultMessage}
+                               {acc.resultAction && (
+                                 <span className="mt-0.5 block font-semibold" style={{ color: acc.resultCategory === "system" ? undefined : "inherit" }}>
+                                   {acc.resultCategory === "system" ? "No action needed: " : "What to do: "}
+                                   <span className="font-normal">{acc.resultAction}</span>
+                                 </span>
+                               )}
+                             </p>
+                           )}
                           </div>
                         ))}
                       </div>
