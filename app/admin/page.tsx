@@ -9,6 +9,7 @@ import {
   type HeroCmsContent,
   type StatCmsItem,
 } from "@/lib/cms-defaults";
+import StoriesEditor from "./StoriesEditor";
 
 type AdminTab = "cms" | "users" | "monitoring" | "security" | "watchdog";
 
@@ -576,6 +577,7 @@ export default function AdminDashboardPage() {
       {/* TAB 1: CMS & MEDIA EDITOR */}
       {activeTab === "cms" && (
         <div className="space-y-8">
+          <StoriesEditor />
           <section className="rounded-3xl border border-white/10 bg-[#0D0D10] p-6 sm:p-8 space-y-5">
             <div className="flex items-center justify-between gap-4">
               <div>
