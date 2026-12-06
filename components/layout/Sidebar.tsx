@@ -2,11 +2,12 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import NavIcon, { type NavIconName } from "./NavIcon";
 
 type NavItem = {
   name: string;
   href: string;
-  icon: string;
+  icon: NavIconName;
   activeBg: string;
   iconColor: string;
 };
@@ -15,56 +16,56 @@ const navItems: NavItem[] = [
   {
     name: "Home Studio",
     href: "/",
-    icon: "⌂",
+    icon: "home",
     activeBg: "rgba(124, 92, 255, 0.22)",
     iconColor: "#C4B5FD",
   },
   {
     name: "Create AI",
     href: "/create",
-    icon: "✦",
+    icon: "create",
     activeBg: "rgba(236, 72, 153, 0.22)",
     iconColor: "#F9A8D4",
   },
   {
     name: "Workflows",
     href: "/workflows",
-    icon: "◈",
+    icon: "workflows",
     activeBg: "rgba(56, 189, 248, 0.22)",
     iconColor: "#7DD3FC",
   },
   {
     name: "Auto Posting",
     href: "/automatic-posting",
-    icon: "⟳",
+    icon: "auto",
     activeBg: "rgba(16, 185, 129, 0.22)",
     iconColor: "#6EE7B7",
   },
     {
     name: "Calendar",
     href: "/calendar",
-    icon: "◫",
+    icon: "calendar",
     activeBg: "rgba(251, 191, 36, 0.22)",
     iconColor: "#FDE68A",
   },
   {
     name: "Publish History",
     href: "/history",
-    icon: "◷",
+    icon: "history",
     activeBg: "rgba(244, 114, 182, 0.22)",
     iconColor: "#F9A8D4",
   },
   {
     name: "Analytics",
     href: "/analytics",
-    icon: "◈",
+    icon: "analytics",
     activeBg: "rgba(16, 185, 129, 0.22)",
     iconColor: "#34D399",
   },
   {
     name: "Accounts",
     href: "/accounts",
-    icon: "◎",
+    icon: "accounts",
     activeBg: "rgba(168, 85, 247, 0.22)",
     iconColor: "#E9D5FF",
   },
@@ -126,6 +127,7 @@ export default function Sidebar({
                 key={item.href}
                 href={item.href}
                 onClick={onClose}
+                aria-current={isActive ? "page" : undefined}
                 className="flex items-center gap-3.5 rounded-2xl px-3.5 py-3 text-[15px] font-bold transition"
                 style={{
                   background: isActive ? item.activeBg : "transparent",
@@ -142,7 +144,7 @@ export default function Sidebar({
                     color: item.iconColor,
                   }}
                 >
-                  {item.icon}
+                  <NavIcon name={item.icon} />
                 </span>
                 <span className="truncate">{item.name}</span>
               </Link>
@@ -158,7 +160,7 @@ export default function Sidebar({
         style={{ color: "var(--foreground)" }}
       >
         <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/10 text-base">
-          ⚙
+          <NavIcon name="settings" />
         </span>
         <span className="truncate">Settings</span>
       </Link>

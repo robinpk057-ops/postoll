@@ -6,23 +6,33 @@ import Sidebar from "@/components/layout/Sidebar";
 import Header from "@/components/layout/Header";
 import { DEFAULT_BANNER_CONTENT, type BannerCmsContent } from "@/lib/cms-defaults";
 
+const BANNER_TTL_MS = 5 * 60 * 1000;
+let bannerCache: { value: BannerCmsContent; at: number } | null = null;
+
 export default function AppShell({
   children,
 }: {
   children: React.ReactNode;
 }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [banner, setBanner] = useState<BannerCmsContent>(DEFAULT_BANNER_CONTENT);
+  const [banner, setBanner] = useState<BannerCmsContent>(
+    bannerCache?.value ?? DEFAULT_BANNER_CONTENT
+  );
 
   useEffect(() => {
+    // The banner rarely changes, so fetch it at most once every 5 minutes
+    // instead of on every page navigation.
+    if (bannerCache && Date.now() - bannerCache.at < BANNER_TTL_MS) return;
     let active = true;
     (async () => {
       try {
         const res = await fetch("/api/app-banner", { cache: "no-store" });
         if (!res.ok) return;
         const data = (await res.json()) as { banner?: BannerCmsContent };
-        if (active && data.banner) {
-          setBanner({ ...DEFAULT_BANNER_CONTENT, ...data.banner });
+        if (data.banner) {
+          const value = { ...DEFAULT_BANNER_CONTENT, ...data.banner };
+          bannerCache = { value, at: Date.now() };
+          if (active) setBanner(value);
         }
       } catch {
         // Non-blocking banner fetch
