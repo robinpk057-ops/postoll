@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Geist } from "next/font/google";
 import "./globals.css";
 import { RoboAssistant } from "@/components/RoboAssistant";
+import AppFrame from "./AppFrame";
 
 const geistSans = Geist({
   subsets: ["latin"],
@@ -43,7 +44,7 @@ export default function RootLayout({
   return (
     <html lang="en" className={geistSans.variable} suppressHydrationWarning>
       <body>
-        {children}
+        <AppFrame>{children}</AppFrame>
         <RoboAssistant />
       </body>
     </html>
