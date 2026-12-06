@@ -15,11 +15,12 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
   title: "Postoll — AI Social Media Studio & Automated Scheduler",
   description:
-    "Create AI posts, reels, and visuals—and automate scheduling and publishing across social channels with Postoll.",
+    "Postoll is an AI tool that creates social media posts and videos and publishes them to Instagram, Facebook, YouTube, LinkedIn and TikTok on a schedule.",
+  alternates: { canonical: "/" },
   openGraph: {
     title: "Postoll — AI Social Media Studio & Automated Scheduler",
     description:
-      "Create AI posts, reels, and visuals—and automate scheduling and publishing across social channels with Postoll.",
+      "Postoll is an AI tool that creates social media posts and videos and publishes them to Instagram, Facebook, YouTube, LinkedIn and TikTok on a schedule.",
     url: "https://postoll.com",
     siteName: "Postoll",
     type: "website",
@@ -36,7 +37,7 @@ export default async function HomePage() {
     return <ContentLibraryDashboard />;
   }
 
-  const cms = await getCmsSections(["home.hero", "home.stats"]);
+  const cms = await getCmsSections(["home.hero", "home.stats", "home.stories"]);
   const heroRaw = cms.get("home.hero") || {};
   const statsRaw = cms.get("home.stats") || {};
 
@@ -49,5 +50,10 @@ export default async function HomePage() {
     ? (statsRaw.items as StatCmsItem[])
     : DEFAULT_STATS_CONTENT;
 
-  return <LandingPage hero={hero} stats={stats} />;
+  const storiesRaw = cms.get("home.stories") || {};
+  const stories = Array.isArray(storiesRaw.items)
+    ? (storiesRaw.items as Array<{ title: string }>).filter((s) => s && typeof s.title === "string")
+    : [];
+
+  return <LandingPage hero={hero} stats={stats} stories={stories} />;
 }
