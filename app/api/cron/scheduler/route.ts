@@ -602,6 +602,8 @@ async function runScheduler(request: Request) {
     );
 
   const dueSlots: DueSlot[] = [];
+
+  const overLimitSlots: Array<{ slotId: string; workflowId: string; runDate: string; maxWorkflows: number }> = [];
   let slotResults: Array<{
     scheduleSlotId: string;
     workflowId: string;
@@ -740,6 +742,28 @@ async function runScheduler(request: Request) {
           continue;
         }
         if (!allowedWorkflowIds.has(slot.workflow_id)) {
+          // Active workflow beyond the plan's workflow limit: record a visible
+          // skipped run when its slot comes due instead of silently ignoring it.
+          const overTz = normalizeTimeZone(
+            settingsMap.get(slot.workflow_id)?.timezone
+          );
+          const overDue = isWallClockSlotDue({
+            slotDayOfWeek: slot.day_of_week,
+            slotMinutesOfDay: timeStringToMinutes(slot.post_time),
+            currentDayOfWeek: getZonedDayOfWeek(now, overTz),
+            currentMinutesOfDay: getZonedTimeMinutes(now, overTz),
+            windowMinutes: WINDOW_MINUTES,
+          });
+          if (overDue && slot.enabled !== false) {
+            overLimitSlots.push({
+              slotId: slot.id,
+              workflowId: slot.workflow_id,
+              runDate: getZonedDateString(now, overTz),
+              maxWorkflows: getPlanConfig(
+                planByUserId.get(workflow.user_id)
+              ).maxWorkflows,
+            });
+          }
           continue;
         }
 
@@ -773,6 +797,24 @@ async function runScheduler(request: Request) {
         });
       }
       // Run claiming is done per slot by claimSlotRun (insert-first).
+
+      // The unique (slot, date) constraint makes this safe to repeat: a second
+      // insert for the same slot and day is rejected and ignored.
+      for (const over of overLimitSlots) {
+        const { error: overErr } = await supabaseAdmin
+          .from("workflow_schedule_runs")
+          .insert({
+            schedule_slot_id: over.slotId,
+            workflow_id: over.workflowId,
+            run_date: over.runDate,
+            status: "skipped",
+            content_id: null,
+            error_message: `Not posted: your plan includes ${over.maxWorkflows} active ${over.maxWorkflows === 1 ? "workflow" : "workflows"} and this one is over the limit. Upgrade your plan or pause another workflow.`,
+          });
+        if (overErr && overErr.code !== "23505") {
+          console.error("Failed to record over-limit skipped run:", overErr);
+        }
+      }
 
 
       const settledSlots = await runWithConcurrencyLimit(
