@@ -2,18 +2,11 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import type { HeroCmsContent, StatCmsItem } from "@/lib/cms-defaults";
 import { PLAN_CONFIGS } from "@/lib/plans";
+import StoryGallery, { type StoryItem } from "./StoryGallery";
 
 /* Server-rendered so all text is in the first HTML (good for search and AI answers).
    Interactivity is limited to CSS animation and native <details> elements. */
 
-type StoryItem = {
-  title: string;
-  platform?: string;
-  result?: string;
-  mediaUrl?: string;
-  mediaType?: "video" | "image";
-  date?: string;
-};
 
 const SITE = "https://postoll.com";
 
@@ -140,7 +133,26 @@ const STYLES = `
 .pl-bar { animation: pl-bar 9s ease-in-out infinite; }
 .pl-step { opacity:.35; animation: pl-step 6s ease-in-out infinite; }
 .pl-float { animation: pl-float 6s ease-in-out infinite; }
+@keyframes pl-s1 { 0%,30% {opacity:1; transform:none} 36%,100% {opacity:0; transform:translateY(-8px)} }
+@keyframes pl-s2 { 0%,30% {opacity:0; transform:translateY(8px)} 36%,63% {opacity:1; transform:none} 69%,100% {opacity:0; transform:translateY(-8px)} }
+@keyframes pl-s3 { 0%,63% {opacity:0; transform:translateY(8px)} 69%,95% {opacity:1; transform:none} 100% {opacity:0} }
+@keyframes pl-pa { 0%,42% {opacity:1} 50%,100% {opacity:0} }
+@keyframes pl-pb { 0%,46% {opacity:0; transform:scale(.9)} 54%,92% {opacity:1; transform:none} 100% {opacity:0} }
+@keyframes pl-rise { 0% {transform:translateY(24px); opacity:0} 15%,85% {transform:none; opacity:1} 100% {transform:translateY(-6px); opacity:0} }
+@keyframes pl-grow { 0%,8% {transform:scaleY(.08)} 55%,90% {transform:scaleY(1)} 100% {transform:scaleY(.08)} }
+.pl-s1 { animation: pl-s1 9s ease-in-out infinite; }
+.pl-s2 { animation: pl-s2 9s ease-in-out infinite; }
+.pl-s3 { animation: pl-s3 9s ease-in-out infinite; }
+.pl-pa { animation: pl-pa 7s ease-in-out infinite; }
+.pl-pb { opacity:0; animation: pl-pb 7s ease-in-out infinite; }
+.pl-rise { animation: pl-rise 7s ease-in-out infinite; }
+.pl-grow { transform-origin: bottom; animation: pl-grow 7s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) {
+  .pl-s1, .pl-s2 { animation:none; opacity:0; }
+  .pl-s3 { animation:none; opacity:1; }
+  .pl-pa { animation:none; opacity:0; }
+  .pl-pb, .pl-rise { animation:none; opacity:1; transform:none; }
+  .pl-grow { animation:none; transform:none; }
   .pl-chip { animation:none; opacity:1; }
   .pl-bar { animation:none; width:100%; }
   .pl-step { animation:none; opacity:1; }
@@ -215,6 +227,87 @@ function PlatformExplainer({ p, index }: { p: (typeof PLATFORMS)[number]; index:
   );
 }
 
+
+const SCENES = [
+  { id: "instagram", name: "Instagram", dot: "bg-pink-500", grad: "from-pink-500 via-fuchsia-600 to-orange-400", line: "Your Reel goes live at 18:30" },
+  { id: "youtube", name: "YouTube", dot: "bg-red-500", grad: "from-red-600 via-red-700 to-rose-900", line: "Your Short uploads by itself" },
+  { id: "tiktok", name: "TikTok", dot: "bg-cyan-400", grad: "from-cyan-400 via-slate-800 to-fuchsia-600", line: "Next video leaves your queue" },
+  { id: "facebook", name: "Facebook", dot: "bg-blue-500", grad: "from-blue-500 via-blue-700 to-indigo-900", line: "Page post published on time" },
+  { id: "linkedin", name: "LinkedIn", dot: "bg-sky-600", grad: "from-sky-500 via-sky-700 to-slate-900", line: "Professional update shared" },
+];
+
+function Scene({ s, index, wide }: { s: (typeof SCENES)[number]; index: number; wide?: boolean }) {
+  return (
+    <div className={`overflow-hidden rounded-3xl border border-white/10 bg-white/[0.03] p-4 sm:p-5 ${wide ? "md:col-span-2" : ""}`}>
+      <div className="flex items-center gap-2">
+        <span className={`h-2.5 w-2.5 rounded-full ${s.dot}`} />
+        <h3 className="text-sm font-bold">{s.name}</h3>
+      </div>
+      <div className="relative mx-auto mt-4 h-56 w-32 overflow-hidden rounded-2xl border border-white/10 bg-black/40" aria-hidden="true">
+        <div className={`pl-rise absolute inset-2 flex items-center justify-center rounded-xl bg-gradient-to-br ${s.grad}`} style={{ animationDelay: `${index * 0.4}s` }}>
+          <span className="flex h-10 w-10 items-center justify-center rounded-full bg-black/40 text-lg">▶</span>
+        </div>
+        <div className="absolute inset-x-2 bottom-2 text-center text-[11px] font-semibold">
+          <span className="pl-pa absolute inset-x-0 rounded-full bg-black/60 px-2 py-1" style={{ animationDelay: `${index * 0.4}s` }}>Uploading…</span>
+          <span className="pl-pb absolute inset-x-0 rounded-full bg-emerald-500 px-2 py-1 text-[#04130b]" style={{ animationDelay: `${index * 0.4}s` }}>Live ✓</span>
+          <span className="invisible block px-2 py-1">.</span>
+        </div>
+      </div>
+      <p className="mt-4 text-center text-sm text-neutral-300">{s.line}</p>
+    </div>
+  );
+}
+
+function Storyboard() {
+  const stages = [
+    { cls: "pl-s1", icon: "⬆", title: "1. Add your video", text: "Upload it, or create it with AI." },
+    { cls: "pl-s2", icon: "🗓", title: "2. Pick the time", text: "Choose days and times once." },
+    { cls: "pl-s3", icon: "✓", title: "3. Posted everywhere", text: "Five platforms, one schedule." },
+  ];
+  return (
+    <div className="overflow-hidden rounded-3xl border border-white/10 bg-gradient-to-br from-violet-600/20 via-white/[0.03] to-amber-400/10 p-6 md:col-span-2 lg:row-span-2">
+      <h3 className="text-sm font-bold uppercase tracking-widest text-violet-200">From idea to posted</h3>
+      <div className="relative mt-6 h-64 sm:h-72" aria-hidden="true">
+        {stages.map((st) => (
+          <div key={st.title} className={`${st.cls} absolute inset-0 flex flex-col items-center justify-center text-center`}>
+            <span className="flex h-20 w-20 items-center justify-center rounded-3xl bg-white/10 text-4xl">{st.icon}</span>
+            <p className="mt-5 text-xl font-black">{st.title}</p>
+            <p className="mt-1 text-sm text-neutral-300">{st.text}</p>
+            {st.cls === "pl-s3" && (
+              <div className="mt-5 flex flex-wrap justify-center gap-2">
+                {PLATFORMS.map((p) => (
+                  <span key={p.id} className="flex items-center gap-1.5 rounded-full border border-white/10 bg-white/10 px-2.5 py-1 text-[11px] font-semibold">
+                    <span className={`h-1.5 w-1.5 rounded-full ${p.dot}`} />{p.name}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+      <p className="sr-only">Add your video, pick the time, and Postoll posts it to all five platforms.</p>
+    </div>
+  );
+}
+
+function GrowthCard() {
+  const bars = [18, 26, 34, 46, 58, 72, 90];
+  return (
+    <div className="overflow-hidden rounded-3xl border border-white/10 bg-white/[0.03] p-5 md:col-span-2">
+      <div className="flex items-center justify-between">
+        <h3 className="text-sm font-bold">Consistency builds an audience</h3>
+        <span className="rounded-full border border-white/15 px-2 py-0.5 text-[10px] uppercase tracking-wider text-neutral-400">Illustration</span>
+      </div>
+      <div className="mt-5 flex h-32 items-end gap-2" aria-hidden="true">
+        {bars.map((h, i) => (
+          <div key={i} className="pl-grow flex-1 rounded-t-md bg-gradient-to-t from-violet-600 to-amber-300" style={{ height: `${h}%`, animationDelay: `${i * 0.12}s` }} />
+        ))}
+      </div>
+      <p className="mt-4 text-sm text-neutral-300">Posting on a steady schedule is what grows a feed. Postoll keeps the schedule running, so you do not have to.</p>
+    </div>
+  );
+}
+
 export default function LandingPage({
   stories = [],
 }: {
@@ -240,6 +333,7 @@ export default function LandingPage({
             <span className="text-xl font-black tracking-tight">Postoll</span>
           </Link>
           <nav className="hidden items-center gap-7 text-sm font-semibold text-neutral-300 md:flex" aria-label="Main">
+            <a href="#showcase" className="hover:text-white">Showcase</a>
             <a href="#features" className="hover:text-white">Features</a>
             <a href="#how-it-works" className="hover:text-white">How it works</a>
             <a href="#platforms" className="hover:text-white">Platforms</a>
@@ -290,6 +384,21 @@ export default function LandingPage({
           </div>
         </section>
 
+        {/* SHOWCASE: code-drawn motion, no media to download */}
+        <section id="showcase" className="mx-auto max-w-7xl scroll-mt-20 px-4 py-16 sm:px-6 lg:px-10">
+          <h2 className="text-3xl font-black tracking-tight sm:text-4xl">See Postoll in motion</h2>
+          <p className="mt-3 max-w-2xl text-neutral-300">What happens after you press schedule, on every platform.</p>
+          <div className="mt-10 grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+            <Storyboard />
+            <Scene s={SCENES[0]} index={0} />
+            <Scene s={SCENES[1]} index={1} />
+            <Scene s={SCENES[2]} index={2} />
+            <Scene s={SCENES[3]} index={3} />
+            <Scene s={SCENES[4]} index={4} wide />
+            <GrowthCard />
+          </div>
+        </section>
+
         {/* HOW IT WORKS */}
         <section id="how-it-works" className="mx-auto max-w-7xl scroll-mt-20 px-4 py-16 sm:px-6 lg:px-10">
           <h2 className="text-3xl font-black tracking-tight sm:text-4xl">How does Postoll post for me?</h2>
@@ -322,32 +431,12 @@ export default function LandingPage({
           </div>
         </section>
 
-        {/* STORIES (hidden until real stories are added) */}
+        {/* STORIES: hidden until real stories are added in Admin */}
         {stories.length > 0 && (
           <section id="stories" className="mx-auto max-w-7xl scroll-mt-20 px-4 py-16 sm:px-6 lg:px-10">
             <h2 className="text-3xl font-black tracking-tight sm:text-4xl">Made with Postoll</h2>
             <p className="mt-3 max-w-2xl text-neutral-300">Real posts from real accounts, updated every week.</p>
-            <div className="mt-10 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-              {stories.slice(0, 6).map((s, i) => (
-                <article key={`${s.title}-${i}`} className="overflow-hidden rounded-2xl border border-white/10 bg-white/[0.03]">
-                  {s.mediaUrl && (
-                    <div className="aspect-[4/5] bg-black/40">
-                      {s.mediaType === "video" ? (
-                        <video src={s.mediaUrl} muted loop playsInline autoPlay preload="metadata" className="h-full w-full object-cover" />
-                      ) : (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img src={s.mediaUrl} alt={s.title} loading="lazy" className="h-full w-full object-cover" />
-                      )}
-                    </div>
-                  )}
-                  <div className="p-4">
-                    <h3 className="font-bold">{s.title}</h3>
-                    {s.result && <p className="mt-1 text-sm text-neutral-300">{s.result}</p>}
-                    <p className="mt-2 text-[11px] uppercase tracking-wider text-neutral-500">{[s.platform, s.date].filter(Boolean).join(" · ")}</p>
-                  </div>
-                </article>
-              ))}
-            </div>
+            <StoryGallery items={stories} />
           </section>
         )}
 
@@ -427,6 +516,7 @@ export default function LandingPage({
             <Link href="/login" className="hover:text-white">Log in</Link>
             <Link href="/signup" className="hover:text-white">Sign up</Link>
             <Link href="/privacy" className="hover:text-white">Privacy</Link>
+            <Link href="/terms" className="hover:text-white">Terms</Link>
             <Link href="/data-deletion" className="hover:text-white">Data deletion</Link>
           </nav>
         </div>

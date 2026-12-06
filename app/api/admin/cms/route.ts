@@ -84,6 +84,14 @@ export async function PUT(request: Request) {
 
   const { section_key, content } = parsed.data;
   const supabase = await createClient();
+  if (section_key === "home.stories") {
+    // New section: create its row the first time so the update below has something to change.
+    const { data: existing } = await supabase.from("site_content").select("section_key").eq("section_key", section_key).maybeSingle();
+    if (!existing) {
+      const { error: insertError } = await supabase.from("site_content").insert({ section_key, page_slug: "home", label: "Home success stories", content: { items: [] } });
+      if (insertError) console.error("Admin CMS stories row create error:", insertError);
+    }
+  }
   const { data, error } = await supabase
     .from("site_content")
     .update({
