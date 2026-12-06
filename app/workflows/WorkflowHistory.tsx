@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useMemo, useState } from "react";
 
 export type HistoryItem = {
@@ -19,6 +20,7 @@ export type HistoryPlatformResult = {
   platform: string;
   status: "posted" | "failed" | "skipped";
   category: "user" | "system" | null;
+  code?: string | null;
   message: string | null;
   action: string | null;
   detail?: string | null;
@@ -32,7 +34,25 @@ export type HistoryRun = {
   platform_results: HistoryPlatformResult[] | null;
 };
 
-const PAGE_SIZE = 10;
+const PAGE_SIZE = 12;
+const RECONNECT_CODES = new Set(["login_expired", "account_not_linked", "account_disconnected", "permission_denied"]);
+
+const PLATFORM_DOT: Record<string, string> = {
+  instagram: "bg-pink-500",
+  facebook: "bg-blue-500",
+  youtube: "bg-red-500",
+  tiktok: "bg-cyan-400",
+  linkedin: "bg-sky-600",
+};
+
+function dayLabel(d: Date, now = new Date()) {
+  const start = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((start(now) - start(d)) / 86400000);
+  if (diff === 0) return "Today";
+  if (diff === 1) return "Yesterday";
+  if (diff === -1) return "Tomorrow";
+  return d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric" });
+}
 
 const PLATFORM_NAMES: Record<string, string> = {
   instagram: "Instagram",
@@ -92,6 +112,8 @@ function overall(item: HistoryItem, run?: HistoryRun): { label: string; tone: To
   return { label: "Scheduled", tone: "info" };
 }
 
+type Filter = "all" | "published" | "attention" | "upcoming";
+
 export default function WorkflowHistory(props: {
   items: HistoryItem[];
   runs: HistoryRun[];
@@ -100,6 +122,7 @@ export default function WorkflowHistory(props: {
 }) {
   const { items, runs, createdAt, active } = props;
   const [shown, setShown] = useState(PAGE_SIZE);
+  const [filter, setFilter] = useState<Filter>("all");
 
   const runByContent = useMemo(() => {
     const m = new Map<string, HistoryRun>();
@@ -107,140 +130,214 @@ export default function WorkflowHistory(props: {
     return m;
   }, [runs]);
 
-  const stats = useMemo(() => {
-    let published = 0, failed = 0, upcoming = 0;
-    for (const it of items) {
-      const o = overall(it, runByContent.get(it.id));
-      if (o.tone === "ok" || o.tone === "warn") published++;
-      else if (o.tone === "bad") failed++;
-      else upcoming++;
-    }
-    return { published, failed, upcoming };
-  }, [items, runByContent]);
+  const rows = useMemo(
+    () =>
+      items.map((item) => {
+        const run = runByContent.get(item.id);
+        const o = overall(item, run);
+        const group: Filter = o.tone === "ok" || o.tone === "warn" ? "published" : o.tone === "bad" ? "attention" : "upcoming";
+        const when = new Date(item.published_at || item.scheduled_at || item.created_at);
+        return { item, run, o, group, when };
+      }),
+    [items, runByContent]
+  );
 
-  const since = new Date(createdAt);
+  const counts = useMemo(() => {
+    const c = { all: rows.length, published: 0, attention: 0, upcoming: 0 };
+    for (const r of rows) c[r.group as "published" | "attention" | "upcoming"]++;
+    return c;
+  }, [rows]);
+
+  const filtered = filter === "all" ? rows : rows.filter((r) => r.group === filter);
+  const visible = filtered.slice(0, shown);
+
+  const groups: { label: string; rows: typeof rows }[] = [];
+  for (const r of visible) {
+    const label = dayLabel(r.when);
+    const last = groups[groups.length - 1];
+    if (last && last.label === label) last.rows.push(r);
+    else groups.push({ label, rows: [r] });
+  }
+
+  const tabs: { key: Filter; label: string; n: number }[] = [
+    { key: "all", label: "All", n: counts.all },
+    { key: "published", label: "Published", n: counts.published },
+    { key: "attention", label: "Needs attention", n: counts.attention },
+    { key: "upcoming", label: "Upcoming", n: counts.upcoming },
+  ];
+
+  const tiles = [
+    { k: "Published", v: counts.published, tone: "text-emerald-300" },
+    { k: "Needs attention", v: counts.attention, tone: counts.attention ? "text-rose-300" : "" },
+    { k: "Upcoming", v: counts.upcoming, tone: "text-sky-300" },
+    { k: active ? "Running for" : "Created", v: `${formatDuration(createdAt)}${active ? "" : " ago"}`, tone: "" },
+  ];
 
   return (
-    <div>
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        {[
-          { k: "Published", v: stats.published, tone: "text-emerald-300" },
-          { k: "Needs attention", v: stats.failed, tone: stats.failed ? "text-rose-300" : "" },
-          { k: "Upcoming", v: stats.upcoming, tone: "text-sky-300" },
-          { k: active ? "Running for" : "Created", v: `${formatDuration(createdAt)}${active ? "" : " ago"}`, tone: "" },
-        ].map((c) => (
-          <div key={c.k} className="rounded-xl border px-3 py-2.5" style={{ borderColor: "var(--border)" }}>
-            <p className="text-[11px]" style={{ color: "var(--muted)" }}>{c.k}</p>
-            <p className={`mt-0.5 text-lg font-bold ${c.tone}`}>{c.v}</p>
+    <section className="min-w-0">
+      <div className="grid grid-cols-2 gap-2.5 md:grid-cols-4">
+        {tiles.map((c) => (
+          <div key={c.k} className="min-w-0 rounded-2xl border px-3.5 py-3" style={{ borderColor: "var(--border)" }}>
+            <p className="truncate text-[11px] font-medium uppercase tracking-wide" style={{ color: "var(--muted)" }}>{c.k}</p>
+            <p className={`mt-1 truncate text-xl font-bold sm:text-2xl ${c.tone}`}>{c.v}</p>
           </div>
         ))}
       </div>
-      <p className="mt-1.5 text-[11px]" style={{ color: "var(--muted)" }}>
-        Created {since.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}
+      <p className="mt-2 text-[11px]" style={{ color: "var(--muted)" }}>
+        Created {new Date(createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}
       </p>
 
-      <h3 className="mt-4 text-sm font-bold">Post history ({items.length})</h3>
+      <div className="mt-5 flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-base font-bold">Post history</h3>
+      </div>
 
-      {items.length === 0 ? (
-        <p className="mt-2 text-xs" style={{ color: "var(--muted)" }}>No posts for this workflow yet.</p>
+      <div className="-mx-1 mt-2.5 flex gap-1.5 overflow-x-auto px-1 pb-1" role="tablist" aria-label="Filter posts">
+        {tabs.map((t) => (
+          <button
+            key={t.key}
+            type="button"
+            role="tab"
+            aria-selected={filter === t.key}
+            onClick={() => { setFilter(t.key); setShown(PAGE_SIZE); }}
+            className={`shrink-0 whitespace-nowrap rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+              filter === t.key ? "bg-violet-500/20 text-violet-200 border-violet-400/50" : "hover:bg-white/5"
+            }`}
+            style={filter === t.key ? undefined : { borderColor: "var(--border)" }}
+          >
+            {t.label} <span className="ml-1 opacity-70">{t.n}</span>
+          </button>
+        ))}
+      </div>
+
+      {filtered.length === 0 ? (
+        <div className="mt-4 rounded-2xl border border-dashed px-4 py-8 text-center text-sm" style={{ borderColor: "var(--border)", color: "var(--muted)" }}>
+          {items.length === 0 ? "No posts for this workflow yet. Your first post will appear here." : "Nothing in this view."}
+        </div>
       ) : (
-        <ul className="mt-3 space-y-2.5">
-          {items.slice(0, shown).map((item) => {
-            const run = runByContent.get(item.id);
-            const o = overall(item, run);
-            const when = new Date(item.published_at || item.scheduled_at || item.created_at);
-            const results = run?.platform_results ?? [];
-            const problems = results.filter((r) => r.status !== "posted");
-            const legacyError = results.length === 0 && o.tone === "bad" ? run?.error_message : null;
-            return (
-              <li key={item.id} className="rounded-xl border p-3" style={{ borderColor: "var(--border)" }}>
-                <div className="flex gap-3">
-                  <div className="h-16 w-16 shrink-0 overflow-hidden rounded-lg bg-white/5">
-                    {item.image_url &&
-                      (isVideoUrl(item.image_url) ? (
-                        <video src={item.image_url} preload="metadata" muted className="h-full w-full object-cover" />
-                      ) : (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img src={item.image_url} alt="" loading="lazy" className="h-full w-full object-cover" onError={(e) => { e.currentTarget.style.display = "none"; }} />
-                      ))}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${TONE[o.tone]}`}>{o.label}</span>
-                      <span className="text-[11px]" style={{ color: "var(--muted)" }}>
-                        {item.published_at ? "Posted" : "Scheduled"} · {when.toLocaleDateString(undefined, { day: "numeric", month: "short" })},{" "}
-                        {when.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-                      </span>
-                    </div>
-                    <p className="mt-1.5 line-clamp-2 text-xs font-medium">{textOf(item)}</p>
-                  </div>
-                </div>
+        <div className="mt-4 space-y-5">
+          {groups.map((g) => (
+            <div key={g.label}>
+              <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider" style={{ color: "var(--muted)" }}>{g.label}</p>
+              <ul className="space-y-3">
+                {g.rows.map(({ item, run, o, when }) => {
+                  const results = run?.platform_results ?? [];
+                  const problems = results.filter((r) => r.status !== "posted");
+                  const legacyError = results.length === 0 && o.tone === "bad" ? run?.error_message : null;
+                  const needsReconnect = problems.some((r) => r.code && RECONNECT_CODES.has(r.code));
+                  const video = isVideoUrl(item.image_url);
+                  return (
+                    <li
+                      key={item.id}
+                      className={`overflow-hidden rounded-2xl border ${o.tone === "bad" ? "border-l-4 border-l-rose-500/70" : ""}`}
+                      style={{ borderColor: "var(--border)" }}
+                    >
+                      <div className="flex gap-3 p-3 sm:gap-4 sm:p-4">
+                        <div className="relative aspect-[3/4] w-24 shrink-0 overflow-hidden rounded-xl bg-white/5 sm:w-32 lg:w-40">
+                          {item.image_url &&
+                            (video ? (
+                              <>
+                                <video src={`${item.image_url}#t=0.5`} preload="metadata" muted playsInline className="h-full w-full object-cover" />
+                                <span className="absolute bottom-1.5 left-1.5 rounded bg-black/60 px-1.5 py-0.5 text-[10px] font-semibold text-white">▶ Video</span>
+                              </>
+                            ) : (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img src={item.image_url} alt="" loading="lazy" className="h-full w-full object-cover" onError={(e) => { e.currentTarget.style.display = "none"; }} />
+                            ))}
+                        </div>
 
-                {results.length > 0 && (
-                  <div className="mt-2.5 flex flex-wrap gap-1.5">
-                    {results.map((r, i) => (
-                      <span
-                        key={`${r.platform}-${i}`}
-                        className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${
-                          r.status === "posted" ? TONE.ok : r.status === "skipped" ? TONE.warn : TONE.bad
-                        }`}
-                      >
-                        {r.status === "posted" ? "✓" : r.status === "skipped" ? "–" : "✕"} {platformName(r.platform)}
-                      </span>
-                    ))}
-                  </div>
-                )}
+                        <div className="flex min-w-0 flex-1 flex-col">
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                            <span className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${TONE[o.tone]}`}>{o.label}</span>
+                            <time
+                              dateTime={when.toISOString()}
+                              title={when.toLocaleString()}
+                              className="text-[11px]"
+                              style={{ color: "var(--muted)" }}
+                            >
+                              {item.published_at ? "Posted" : "Scheduled"} {when.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                            </time>
+                          </div>
 
-                {problems.length > 0 && (
-                  <details className="mt-2.5 rounded-lg border px-3 py-2 text-xs" style={{ borderColor: "var(--border)" }}>
-                    <summary className="cursor-pointer font-semibold">
-                      Why didn&apos;t it post everywhere? ({problems.length})
-                    </summary>
-                    <div className="mt-2 space-y-2.5">
-                      {problems.map((r, i) => (
-                        <div key={`${r.platform}-p-${i}`}>
-                          <p className="font-semibold">
-                            {platformName(r.platform)}{" "}
-                            <span className={`ml-1 rounded-full border px-2 py-0.5 text-[10px] ${r.category === "system" ? TONE.info : TONE.warn}`}>
-                              {r.category === "system" ? "Our side, no action needed" : "Needs your action"}
-                            </span>
-                          </p>
-                          {r.message && <p className="mt-0.5" style={{ color: "var(--muted)" }}>{r.message}</p>}
-                          {r.action && <p className="mt-0.5">{r.category === "system" ? "What happens next: " : "What to do: "}<span style={{ color: "var(--muted)" }}>{r.action}</span></p>}
-                          {r.detail && (
-                            <details className="mt-1">
-                              <summary className="cursor-pointer text-[11px]" style={{ color: "var(--muted)" }}>Technical details</summary>
-                              <code className="mt-1 block break-words text-[11px]" style={{ color: "var(--muted)" }}>{r.detail}</code>
-                            </details>
+                          <p className="mt-2 line-clamp-3 break-words text-sm font-medium leading-snug sm:line-clamp-4 sm:text-[15px]">{textOf(item)}</p>
+
+                          {results.length > 0 && (
+                            <div className="mt-auto flex flex-wrap gap-1.5 pt-3">
+                              {results.map((r, i) => (
+                                <span
+                                  key={`${r.platform}-${i}`}
+                                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
+                                    r.status === "posted" ? TONE.ok : r.status === "skipped" ? TONE.warn : TONE.bad
+                                  }`}
+                                >
+                                  <span className={`h-1.5 w-1.5 rounded-full ${PLATFORM_DOT[(r.platform || "").toLowerCase()] ?? "bg-white/60"}`} />
+                                  {platformName(r.platform)}
+                                  <span aria-hidden>{r.status === "posted" ? "✓" : r.status === "skipped" ? "–" : "✕"}</span>
+                                  <span className="sr-only">{r.status}</span>
+                                </span>
+                              ))}
+                            </div>
                           )}
                         </div>
-                      ))}
-                    </div>
-                  </details>
-                )}
+                      </div>
 
-                {legacyError && (
-                  <details className="mt-2.5 rounded-lg border px-3 py-2 text-xs" style={{ borderColor: "var(--border)" }}>
-                    <summary className="cursor-pointer font-semibold">Why did it fail?</summary>
-                    <code className="mt-2 block break-words text-[11px]" style={{ color: "var(--muted)" }}>{legacyError}</code>
-                  </details>
-                )}
-              </li>
-            );
-          })}
-        </ul>
+                      {problems.length > 0 && (
+                        <div className="border-t bg-rose-500/5 px-3 py-3 sm:px-4" style={{ borderColor: "var(--border)" }}>
+                          {problems.map((r, i) => (
+                            <div key={`${r.platform}-p-${i}`} className={i > 0 ? "mt-3 border-t pt-3" : ""} style={i > 0 ? { borderColor: "var(--border)" } : undefined}>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-xs font-bold">{platformName(r.platform)}</span>
+                                <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${r.category === "system" ? TONE.info : TONE.warn}`}>
+                                  {r.category === "system" ? "Our side. No action needed" : "Needs your action"}
+                                </span>
+                              </div>
+                              {r.message && <p className="mt-1 break-words text-xs">{r.message}</p>}
+                              {r.action && (
+                                <p className="mt-1 break-words text-xs" style={{ color: "var(--muted)" }}>
+                                  <span className="font-semibold">{r.category === "system" ? "What happens next: " : "What to do: "}</span>
+                                  {r.action}
+                                </p>
+                              )}
+                              {r.detail && (
+                                <details className="mt-1.5">
+                                  <summary className="cursor-pointer text-[11px]" style={{ color: "var(--muted)" }}>Technical details</summary>
+                                  <code className="mt-1 block break-all text-[11px]" style={{ color: "var(--muted)" }}>{r.detail}</code>
+                                </details>
+                              )}
+                            </div>
+                          ))}
+                          {needsReconnect && (
+                            <Link href="/accounts" className="mt-3 inline-flex min-h-9 items-center rounded-lg bg-violet-500 px-3.5 text-xs font-semibold text-white hover:bg-violet-400">
+                              Go to Accounts
+                            </Link>
+                          )}
+                        </div>
+                      )}
+
+                      {legacyError && (
+                        <details className="border-t px-3 py-2.5 text-xs sm:px-4" style={{ borderColor: "var(--border)" }}>
+                          <summary className="cursor-pointer font-semibold">Why did it fail?</summary>
+                          <code className="mt-2 block break-all text-[11px]" style={{ color: "var(--muted)" }}>{legacyError}</code>
+                        </details>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          ))}
+        </div>
       )}
 
-      {items.length > shown && (
+      {filtered.length > shown && (
         <button
           type="button"
           onClick={() => setShown((n) => n + PAGE_SIZE)}
-          className="mt-3 rounded-lg border px-3 py-1.5 text-xs font-semibold"
+          className="mt-4 min-h-10 w-full rounded-xl border px-4 text-sm font-semibold hover:bg-white/5 sm:w-auto"
           style={{ borderColor: "var(--border)" }}
         >
-          Show more ({items.length - shown} left)
+          Show more ({filtered.length - shown} left)
         </button>
       )}
-    </div>
+    </section>
   );
 }
