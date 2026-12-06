@@ -590,6 +590,29 @@ export default function WorkflowsPage() {
                         )}
                       </div>
 
+                      {(() => {
+                        const overLimit = (runsByWorkflow[workflow.id] || []).find(
+                          (r) =>
+                            r.content_id === null &&
+                            (r.error_message || "").startsWith("Not posted: your plan") &&
+                            Date.now() - new Date(r.created_at).getTime() < 7 * 24 * 3600 * 1000
+                        );
+                        if (!overLimit) return null;
+                        return (
+                          <div className="mb-4 rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-200">
+                            <p className="font-semibold">This workflow is not posting</p>
+                            <p className="mt-1 text-xs leading-5 text-amber-100/80">
+                              {overLimit.error_message}
+                            </p>
+                            <Link
+                              href="/upgrade"
+                              className="mt-2 inline-block text-xs font-bold underline"
+                            >
+                              See plans
+                            </Link>
+                          </div>
+                        );
+                      })()}
                       <WorkflowHistory
                         items={items}
                         runs={runsByWorkflow[workflow.id] || []}
