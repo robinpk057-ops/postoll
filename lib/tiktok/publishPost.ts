@@ -425,10 +425,16 @@ export async function publishTikTokVideo(
 
     if (!uploadRes.ok && uploadRes.status !== 201 && uploadRes.status !== 206) {
       const errText = await uploadRes.text().catch(() => "");
+      let uploadHost = "unknown-host";
+      try {
+        uploadHost = new URL(uploadUrl).host;
+      } catch {
+        // keep placeholder
+      }
       throw new PublishTikTokError(
         `TikTok chunk ${i + 1}/${totalChunkCount} upload failed (${
           uploadRes.status
-        }) [mime=${videoMimeType}, size=${videoSize}]: ${errText}`
+        }) [mime=${videoMimeType}, size=${videoSize}, host=${uploadHost}, publish_id=${publishId}]: ${errText || uploadRes.statusText || "no response body"}`
       );
     }
   }
