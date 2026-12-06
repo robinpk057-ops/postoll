@@ -10,7 +10,7 @@ import {
   verifyAdminRequest,
 } from "@/lib/security/guards";
 
-const ALLOWED_KEYS = ["home.hero", "home.stats", "app.banner"] as const;
+const ALLOWED_KEYS = ["home.hero", "home.stats", "home.stories", "app.banner"] as const;
 
 const cmsUpdateSchema = z
   .object({
