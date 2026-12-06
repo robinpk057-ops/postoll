@@ -421,6 +421,9 @@ async function runIsolatedAccountLoop(params: {
       };
     } catch (err) {
       lastError = getErrorMessage(err);
+      console.error(
+        `[publish] ${platform} attempt ${attempt}/${MAX_PUBLISH_ATTEMPTS} failed for content ${contentId}: ${lastError}`
+      );
       await flagAccountReconnectNeeded(
         supabaseAdmin,
         userId,
