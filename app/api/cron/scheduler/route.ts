@@ -14,6 +14,7 @@ import { claimSlotRun } from "@/lib/scheduler/claimRun";
 import { extractExternalPostId } from "@/lib/scheduler/postResult";
 import { isReauthErrorMessage } from "@/lib/scheduler/authErrors";
 import { generateScheduledCaption } from "@/lib/ai/generateScheduledCaption";
+import { composeCaption } from "@/lib/content/autoCaption";
 
 import {
   publishInstagramPost,
@@ -1134,11 +1135,14 @@ async function runScheduler(request: Request) {
               let cloneCaption = template.caption;
               let cloneHashtags = template.hashtags || [];
               try {
-                const { data: captionMeta } = await supabaseAdmin
+                const { data: captionMeta, error: captionMetaError } = await supabaseAdmin
                   .from("workflows")
-                  .select("auto_caption, content_idea")
+                  .select("auto_caption, content_idea, fixed_caption_line")
                   .eq("id", workflowId)
                   .maybeSingle();
+                if (captionMetaError) {
+                  console.error("[auto-caption] settings lookup failed:", captionMetaError.message);
+                }
                 const idea = String(captionMeta?.content_idea ?? "").trim();
                 if (captionMeta?.auto_caption && idea) {
                   const recentCaptions = (allContent ?? [])
@@ -1150,7 +1154,7 @@ async function runScheduler(request: Request) {
                     previousCaptions: recentCaptions,
                   });
                   if (fresh) {
-                    cloneCaption = fresh.caption;
+                    cloneCaption = composeCaption(captionMeta.fixed_caption_line, fresh.caption);
                     cloneTitle = fresh.caption.slice(0, 90);
                     cloneHashtags = fresh.hashtags.map((tag) => `#${tag}`);
                   } else {

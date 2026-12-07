@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildAutoCaptionPrompt,
   cleanHashtags,
+  composeCaption,
   parseAutoCaptionResponse,
 } from "../lib/content/autoCaption";
 
@@ -28,6 +29,17 @@ describe("parseAutoCaptionResponse", () => {
     expect(parseAutoCaptionResponse("")).toBeNull();
     expect(parseAutoCaptionResponse("not json")).toBeNull();
     expect(parseAutoCaptionResponse('{"caption":"  ","hashtags":["a"]}')).toBeNull();
+  });
+});
+
+describe("composeCaption", () => {
+  it("puts the permanent line first", () => {
+    expect(composeCaption("Follow @shop", "Fresh cookies today.")).toBe("Follow @shop\n\nFresh cookies today.");
+  });
+  it("works with only one part", () => {
+    expect(composeCaption("", "Just caption")).toBe("Just caption");
+    expect(composeCaption("  Follow @shop ", "")).toBe("Follow @shop");
+    expect(composeCaption(null, null)).toBe("");
   });
 });
 

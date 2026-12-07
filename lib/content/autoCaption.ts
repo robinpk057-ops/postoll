@@ -40,6 +40,14 @@ function tidyCaption(text: string): string {
   return c;
 }
 
+/** Puts the user's permanent first line (if any) in front of the caption. */
+export function composeCaption(fixedLine: string | null | undefined, caption: string | null | undefined): string {
+  const fixed = String(fixedLine ?? "").trim();
+  const main = String(caption ?? "").trim();
+  if (fixed && main) return `${fixed}\n\n${main}`;
+  return fixed || main;
+}
+
 export function parseAutoCaptionResponse(
   text: string
 ): { caption: string; hashtags: string[] } | null {
@@ -90,7 +98,7 @@ ${idea.trim().slice(0, 1500)}
 ${previousBlock}
 Rules:
 - Caption: at most 2 short sentences, natural and warm, at most 1 emoji, no hashtags inside the caption.
-- Hashtags: exactly ${AUTO_HASHTAG_COUNT}, all lowercase, no # symbol, no spaces.
-- Use a different angle and different wording from the captions already used.
+- Use a clearly different angle and different wording from every caption already used.
+- Hashtags: exactly ${AUTO_HASHTAG_COUNT}, all lowercase, no # symbol, no spaces. Choose the most popular, high-reach hashtags that closely match this content. Using the same hashtags on every post is fine.
 Return ONLY JSON: {"caption":"...","hashtags":["one","two","three","four","five"]}`;
 }
