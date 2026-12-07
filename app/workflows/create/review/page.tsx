@@ -435,6 +435,13 @@ export default function ReviewPage() {
             workflow.contentDescription ||
             workflow.uploadDescription ||
             null,
+          // Only sent when switched on, so workflows without it are unaffected.
+          ...(workflow.autoCaption && databaseSource === "user_uploaded"
+            ? {
+                auto_caption: true,
+                content_idea: (workflow.contentIdea ?? "").trim() || null,
+              }
+            : {}),
         })
         .select()
         .single();
@@ -784,6 +791,15 @@ export default function ReviewPage() {
               <ReviewRow
                 label="Caption & hashtags"
                 value={workflow?.uploadDescription?.trim() || "Not provided"}
+              />
+
+              <ReviewRow
+                label="Captions for later posts"
+                value={
+                  workflow?.autoCaption
+                    ? "A fresh caption and 5 hashtags are written for every post"
+                    : "Your caption is reused for every post"
+                }
               />
 
               <ReviewRow

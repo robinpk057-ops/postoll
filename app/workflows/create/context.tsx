@@ -84,6 +84,9 @@ export type Workflow = {
   /* USER UPLOAD */
   uploadFiles: File[];
   uploadDescription: string;
+  /** User Upload: write a fresh caption + 5 hashtags for every post */
+  autoCaption: boolean;
+  contentIdea: string;
 
   /* ASSISTANCE */
   generateCaption: boolean;
@@ -170,6 +173,8 @@ const defaultWorkflow: Workflow = {
 
   uploadFiles: [],
   uploadDescription: "",
+  autoCaption: false,
+  contentIdea: "",
 
   generateCaption: true,
   generateHashtags: true,
