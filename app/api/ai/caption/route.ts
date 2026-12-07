@@ -69,7 +69,7 @@ export async function POST(req: NextRequest) {
       debitRef,
       async () => {
         const prompt = `You are a social media copywriter for Instagram.
-Write a short caption (max 2 sentences) and 8-12 hashtags (no # symbol).
+Write a short caption (max 2 sentences, no hashtags inside it) and exactly 5 hashtags (lowercase, no # symbol): the most popular, high-reach hashtags that closely match the content.
 
 Content type: ${contentType}
 User description:

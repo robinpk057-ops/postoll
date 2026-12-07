@@ -87,6 +87,11 @@ export type Workflow = {
   /** User Upload: write a fresh caption + 5 hashtags for every post */
   autoCaption: boolean;
   contentIdea: string;
+  /** true once the one allowed AI caption has been generated for this workflow */
+  captionGenerated: boolean;
+  /** optional permanent first line for every post, e.g. "Follow @account" */
+  fixedLineEnabled: boolean;
+  fixedLine: string;
 
   /* ASSISTANCE */
   generateCaption: boolean;
@@ -175,6 +180,9 @@ const defaultWorkflow: Workflow = {
   uploadDescription: "",
   autoCaption: false,
   contentIdea: "",
+  captionGenerated: false,
+  fixedLineEnabled: false,
+  fixedLine: "",
 
   generateCaption: true,
   generateHashtags: true,

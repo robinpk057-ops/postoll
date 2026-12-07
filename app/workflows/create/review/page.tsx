@@ -1,6 +1,7 @@
 ﻿"use client";
 
 import { parseCaptionFromDescription } from "@/lib/content/captionFromDescription";
+import { composeCaption } from "@/lib/content/autoCaption";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import AppShell from "../../../AppShell";
@@ -442,6 +443,11 @@ export default function ReviewPage() {
                 content_idea: (workflow.contentIdea ?? "").trim() || null,
               }
             : {}),
+          ...(workflow.fixedLineEnabled &&
+          (workflow.fixedLine ?? "").trim() &&
+          databaseSource === "user_uploaded"
+            ? { fixed_caption_line: workflow.fixedLine.trim() }
+            : {}),
         })
         .select()
         .single();
@@ -517,7 +523,10 @@ export default function ReviewPage() {
                 image_url: typeof fileUrl === "string" ? fileUrl : "", // <-- Add this line!
                 type: fileType,
                 title: parsedCaption.title,
-                caption: parsedCaption.caption,
+                caption: composeCaption(
+                  workflow.fixedLineEnabled ? workflow.fixedLine : "",
+                  parsedCaption.caption
+                ) || parsedCaption.caption,
                 hashtags: parsedCaption.hashtags,
               })
               .select()
@@ -792,6 +801,13 @@ export default function ReviewPage() {
                 label="Caption & hashtags"
                 value={workflow?.uploadDescription?.trim() || "Not provided"}
               />
+
+              {workflow?.fixedLineEnabled && (workflow.fixedLine ?? "").trim() && (
+                <ReviewRow
+                  label="First line of every post"
+                  value={workflow.fixedLine.trim()}
+                />
+              )}
 
               <ReviewRow
                 label="Captions for later posts"
