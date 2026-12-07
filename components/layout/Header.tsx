@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import NotificationBell from "./NotificationBell";
 
 type UserProfile = {
   email: string;
@@ -202,6 +203,8 @@ export default function Header({
         >
           <span>+ Create</span>
         </Link>
+
+        <NotificationBell />
 
         <button
           type="button"
