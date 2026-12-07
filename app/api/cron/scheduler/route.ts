@@ -1,5 +1,6 @@
 // Auth type: (b) cron secret via verifyCronSecret
-import { buildPlatformResults, PublishBatchError, type PlatformResult } from "@/lib/scheduler/platformResults";
+import { buildPlatformResults, platformLabel, PublishBatchError, type PlatformResult } from "@/lib/scheduler/platformResults";
+import { notifyUser } from "@/lib/notifications/notify";
 import { verifyCronSecret } from "@/lib/security/cron";
 import { reportProjectIncident } from "@/lib/watchdog/reportIncident";
 import { isCalendarPostDueWithFullDateRollover, isDuplicatePublicationError, partitionTargetOutcomes, selectEvergreenReuseItem, shouldRetryPublishAttempt } from "@/lib/scheduler/reliability";
@@ -606,7 +607,7 @@ async function runScheduler(request: Request) {
 
   const dueSlots: DueSlot[] = [];
 
-  const overLimitSlots: Array<{ slotId: string; workflowId: string; runDate: string; maxWorkflows: number }> = [];
+  const overLimitSlots: Array<{ slotId: string; workflowId: string; userId: string; runDate: string; maxWorkflows: number }> = [];
   let slotResults: Array<{
     scheduleSlotId: string;
     workflowId: string;
@@ -761,6 +762,7 @@ async function runScheduler(request: Request) {
             overLimitSlots.push({
               slotId: slot.id,
               workflowId: slot.workflow_id,
+              userId: workflow.user_id,
               runDate: getZonedDateString(now, overTz),
               maxWorkflows: getPlanConfig(
                 planByUserId.get(workflow.user_id)
@@ -816,6 +818,18 @@ async function runScheduler(request: Request) {
           });
         if (overErr && overErr.code !== "23505") {
           console.error("Failed to record over-limit skipped run:", overErr);
+        }
+        if (!overErr) {
+          await notifyUser(supabaseAdmin, {
+            userId: over.userId,
+            kind: "plan_limit",
+            severity: "warning",
+            title: "A workflow was not posted",
+            body: `Your plan includes ${over.maxWorkflows} active ${over.maxWorkflows === 1 ? "workflow" : "workflows"}, so another active workflow was skipped today. Pause one of them or upgrade your plan.`,
+            actionUrl: "/upgrade",
+            actionLabel: "See plans",
+            dedupeKey: `plan_limit:${over.workflowId}:${over.runDate}`,
+          });
         }
       }
 
@@ -1574,6 +1588,24 @@ async function flagAccountReconnectNeeded(
       .update({ connected: false })
       .eq("id", accountId)
       .eq("user_id", userId);
+
+    const { data: accRow } = await supabaseAdmin
+      .from("accounts")
+      .select("account_name")
+      .eq("id", accountId)
+      .maybeSingle();
+    const pretty = platformLabel(platform);
+    await notifyUser(supabaseAdmin, {
+      userId,
+      kind: "login_expired",
+      severity: "warning",
+      title: `Reconnect ${pretty} to keep posting`,
+      body: `Your ${pretty} login${accRow?.account_name ? ` for ${accRow.account_name}` : ""} expired or was revoked. Posts to it are paused and your queued posts are safe. Reconnect it on the Accounts page.`,
+      actionUrl: "/accounts",
+      actionLabel: "Reconnect",
+      // At most one alert per account every 3 days while it stays broken.
+      dedupeKey: `login_expired:${accountId}:${Math.floor(Date.now() / (3 * 24 * 3600 * 1000))}`,
+    });
   } catch (err) {
     console.error("Failed to flag account reconnect state:", err);
   }

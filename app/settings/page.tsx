@@ -7,6 +7,7 @@ import AppShell from "../AppShell";
 import { createClient } from "@/lib/supabase/client";
 import { getPasswordChecklist, validateStrongPassword } from "@/lib/security";
 import { PLAN_CONFIGS, getPlanConfig, type PlanTier } from "@/lib/plans";
+import NotificationSettings from "./NotificationSettings";
 
 type BillingSummary = {
   planTier: PlanTier;
@@ -403,6 +404,7 @@ export default function SettingsPage() {
             {[
               ["profile", "Profile"],
               ["billing", "Plan & billing"],
+              ["notifications", "Notifications"],
               ["password", "Password"],
               ["delete", "Delete account"],
             ].map(([id, label]) => (
@@ -678,6 +680,14 @@ export default function SettingsPage() {
                 </div>
               </div>
             )}
+          </section>
+
+          <section
+            id="notifications"
+            className="mb-6 scroll-mt-20 rounded-2xl border p-6"
+            style={{ background: "var(--card)", borderColor: "var(--border)" }}
+          >
+            <NotificationSettings />
           </section>
 
           <section
