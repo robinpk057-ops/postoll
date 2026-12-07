@@ -416,22 +416,31 @@ export default function UploadContentPage() {
               )}
 
               {/* OPTIONAL PERMANENT FIRST LINE */}
-              <div>
-                <label className="flex cursor-pointer items-start gap-3">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(workflow.fixedLineEnabled)}
-                    onChange={(e) => updateWorkflow({ fixedLineEnabled: e.target.checked })}
-                    className="mt-0.5 h-4 w-4 shrink-0 accent-[#7C5CFF]"
-                  />
-                  <span>
-                    <span className="text-sm font-medium">Optional: add a permanent first line to every post</span>
-                    <span className="mt-0.5 block text-xs" style={{ color: "var(--muted)" }}>
+              <div
+                className="rounded-xl border p-4"
+                style={{ borderColor: workflow.fixedLineEnabled ? "#8b5cf6" : "var(--border)" }}
+              >
+                <div className="flex items-start justify-between gap-4">
+                  <div>
+                    <p className="text-sm font-semibold">Add a permanent first line to every post (optional)</p>
+                    <p className="mt-1 text-xs" style={{ color: "var(--muted)" }}>
                       Goes at the very start of each post&apos;s description, before the caption. For example:
-                      Follow @youraccount.
-                    </span>
-                  </span>
-                </label>
+                      Follow @youraccount. Leave it off to post only the AI caption.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={Boolean(workflow.fixedLineEnabled)}
+                    aria-label="Add a permanent first line to every post"
+                    onClick={() => updateWorkflow({ fixedLineEnabled: !workflow.fixedLineEnabled })}
+                    className={`relative h-6 w-11 shrink-0 rounded-full transition ${workflow.fixedLineEnabled ? "bg-[#7C5CFF]" : "bg-zinc-700"}`}
+                  >
+                    <span
+                      className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition-all ${workflow.fixedLineEnabled ? "left-[22px]" : "left-0.5"}`}
+                    />
+                  </button>
+                </div>
                 {workflow.fixedLineEnabled && (
                   <textarea
                     value={workflow.fixedLine ?? ""}
@@ -475,7 +484,7 @@ export default function UploadContentPage() {
           )}
 
           {/* PREVIEW */}
-          {previewText && (
+          {autoCaption && previewText && (
             <div className="rounded-xl border p-4" style={{ borderColor: "var(--border)" }}>
               <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: "var(--muted)" }}>
                 How your first post will look
