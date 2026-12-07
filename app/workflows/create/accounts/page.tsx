@@ -55,6 +55,7 @@ export default function WorkflowAccountsPage() {
   const { workflow, updateWorkflow } = useWorkflow();
 
   const [accounts, setAccounts] = useState<ConnectedAccount[]>([]);
+  const [reloadKey, setReloadKey] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -80,7 +81,12 @@ export default function WorkflowAccountsPage() {
           .eq("user_id", user.id);
 
         if (fetchError) throw fetchError;
-        setAccounts((data || []).filter((acc) => acc.connected !== false));
+        setAccounts(data || []);
+        // Drop any earlier selection that can no longer post (e.g. login expired).
+        const usable = new Set(
+          (data || []).filter((acc) => acc.connected !== false).map((acc) => acc.id)
+        );
+        setSelectedAccounts((prev) => prev.filter((s) => usable.has(s.accountId)));
       } catch (err: any) {
         console.error("Failed to load connected accounts:", err);
         setError("Could not load your connected social accounts.");
@@ -90,7 +96,7 @@ export default function WorkflowAccountsPage() {
     }
 
     fetchAccounts();
-  }, [router, supabase]);
+  }, [router, supabase, reloadKey]);
 
   const toggleAccount = (acc: ConnectedAccount) => {
     setError("");
@@ -195,6 +201,22 @@ export default function WorkflowAccountsPage() {
         </div>
       )}
 
+      {!loading && accounts.some((acc) => acc.connected === false) && (
+        <div className="mb-6 flex flex-col gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-200 sm:flex-row sm:items-center sm:justify-between">
+          <span>
+            Some accounts need reconnecting before they can post. Reconnect them in a new tab, then
+            refresh this list &mdash; your workflow setup stays here.
+          </span>
+          <button
+            type="button"
+            onClick={() => setReloadKey((k) => k + 1)}
+            className="shrink-0 self-start rounded-lg border border-amber-400/40 px-3 py-1.5 text-xs font-semibold text-amber-100 transition hover:bg-amber-400/10 sm:self-auto"
+          >
+            Refresh list
+          </button>
+        </div>
+      )}
+
       {loading ? (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           {platformsList.map((platform) => (
@@ -208,9 +230,11 @@ export default function WorkflowAccountsPage() {
         <form onSubmit={handleNext} className="space-y-8">
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             {platformsList.map((platform) => {
-              const platformAccounts = accounts.filter(
+              const platformAll = accounts.filter(
                 (acc) => acc.platform.toLowerCase() === platform
               );
+              const platformAccounts = platformAll.filter((acc) => acc.connected !== false);
+              const reconnectAccounts = platformAll.filter((acc) => acc.connected === false);
               const hasAccounts = platformAccounts.length > 0;
               const style = PLATFORM_STYLES[platform] || PLATFORM_STYLES.x;
 
@@ -240,26 +264,60 @@ export default function WorkflowAccountsPage() {
                       className={`rounded-full px-2.5 py-1 text-xs font-medium ${
                         hasAccounts
                           ? "border border-emerald-500/20 bg-emerald-500/10 text-emerald-300"
-                          : "border border-zinc-800 bg-zinc-900/90 text-zinc-500"
+                          : reconnectAccounts.length > 0
+                            ? "border border-amber-500/30 bg-amber-500/10 text-amber-300"
+                            : "border border-zinc-800 bg-zinc-900/90 text-zinc-500"
                       }`}
                     >
-                      {platformAccounts.length} connected
+                      {platformAccounts.length === 0 && reconnectAccounts.length > 0
+                        ? "Needs reconnecting"
+                        : `${platformAccounts.length} connected`}
                     </span>
                   </div>
 
                   {/* Platform Card Body */}
+                  {reconnectAccounts.length > 0 && (
+                    <div className="mt-4 space-y-2.5">
+                      {reconnectAccounts.map((acc) => (
+                        <div
+                          key={acc.id}
+                          className="flex items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-500/[0.06] px-3.5 py-3"
+                        >
+                          <span className="min-w-0 truncate text-sm font-medium text-zinc-100">
+                            {acc.account_name || `Account ID: ${acc.account_id}`}
+                          </span>
+                          <a
+                            href="/accounts"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="shrink-0 text-xs font-semibold text-amber-300 hover:underline"
+                          >
+                            Reconnect &rarr;
+                          </a>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                   {!hasAccounts ? (
+                    reconnectAccounts.length > 0 ? null : platform === "x" ? (
+                    <div className="mt-4 rounded-xl border border-dashed border-zinc-800/90 bg-zinc-900/30 px-3.5 py-3 text-xs text-zinc-500">
+                      X is coming soon.
+                    </div>
+                    ) : (
                     <div className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-dashed border-zinc-800/90 bg-zinc-900/30 px-3.5 py-3">
                       <span className="text-xs text-zinc-500">
                         No {formatPlatformName(platform)} accounts connected yet.
                       </span>
                       <a
                         href="/accounts"
+                        target="_blank"
+                        rel="noopener noreferrer"
                         className="shrink-0 text-xs font-medium text-zinc-200 transition hover:text-white hover:underline"
                       >
                         Connect account &rarr;
                       </a>
                     </div>
+                    )
                   ) : (
                     <div className="mt-4 space-y-2.5">
                       {platformAccounts.map((acc) => {
