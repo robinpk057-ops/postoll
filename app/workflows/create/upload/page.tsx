@@ -5,6 +5,7 @@ import AppShell from "../../../AppShell";
 import { useWorkflow } from "../context";
 import { useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
+import { cleanHashtags } from "@/lib/content/autoCaption";
 
 export default function UploadContentPage() {
   const router = useRouter();
@@ -32,12 +33,43 @@ export default function UploadContentPage() {
 
   const MAX_UPLOAD_MB = 50;
 
+  const autoCaption = Boolean(workflow.autoCaption);
+  const contentIdea = workflow.contentIdea ?? "";
+  const ideaReady = contentIdea.trim().length >= 10;
+
+  async function previewFirstCaption() {
+    setAiError("");
+    setAiLoading(true);
+    try {
+      const res = await fetch("/api/ai/caption", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ description: contentIdea, contentType: "post" }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || "Generate failed");
+      }
+      const tags = cleanHashtags(data.hashtags)
+        .map((t) => `#${t}`)
+        .join(" ");
+      updateWorkflow({
+        uploadDescription: [data.caption, tags].filter(Boolean).join("\n\n"),
+      });
+    } catch (e) {
+      setAiError(e instanceof Error ? e.message : "Generate failed");
+    } finally {
+      setAiLoading(false);
+    }
+  }
+
   const selectedFile = workflow.uploadFiles?.[0] ?? null;
 
   const canContinue =
     Boolean(selectedFile) &&
     Boolean((workflow.name || "").trim()) &&
-    workflow.uploadDescription.trim().length > 0;
+    workflow.uploadDescription.trim().length > 0 &&
+    (!workflow.autoCaption || (workflow.contentIdea ?? "").trim().length >= 10);
 
   function handleSingleFile(file: File | undefined) {
     if (!file) return;
@@ -263,7 +295,88 @@ export default function UploadContentPage() {
             )}
           </div>
 
+          {/* AUTO CAPTION TOGGLE */}
+          <div
+            className="flex items-start justify-between gap-4 rounded-xl border p-4"
+            style={{ borderColor: autoCaption ? "#8b5cf6" : "var(--border)" }}
+          >
+            <div>
+              <p className="text-sm font-semibold">Write a fresh caption for every post</p>
+              <p className="mt-1 text-xs" style={{ color: "var(--muted)" }}>
+                On: Postoll writes a new short caption and 5 hashtags each time this workflow posts, based on
+                your content idea. Off: the caption you write is reused every time.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={autoCaption}
+              aria-label="Write a fresh caption for every post"
+              onClick={() => updateWorkflow({ autoCaption: !autoCaption })}
+              className={`relative h-6 w-11 shrink-0 rounded-full transition ${autoCaption ? "bg-[#7C5CFF]" : "bg-zinc-700"}`}
+            >
+              <span
+                className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition-all ${autoCaption ? "left-[22px]" : "left-0.5"}`}
+              />
+            </button>
+          </div>
+
           {/* DESCRIPTION & CAPTION */}
+          {autoCaption ? (
+            <div>
+              <div className="flex items-center justify-between">
+                <label className="text-sm font-medium">What is this content about?</label>
+                <span className="text-xs" style={{ color: ideaReady ? "#8b5cf6" : "var(--muted)" }}>
+                  Required
+                </span>
+              </div>
+              <textarea
+                value={contentIdea}
+                onChange={(e) => updateWorkflow({ contentIdea: e.target.value })}
+                placeholder="Example: Our handmade cookie shop. This video shows fresh chocolate chip cookies coming out of the oven."
+                className="mt-3 min-h-28 w-full rounded-xl border p-4 outline-none transition focus:border-purple-500"
+                style={{
+                  background: "var(--background)",
+                  borderColor: ideaReady ? "#8b5cf6" : "var(--border)",
+                }}
+              />
+              <div className="mt-3 flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  disabled={aiLoading || !ideaReady}
+                  onClick={previewFirstCaption}
+                  className="rounded-xl px-4 py-2 text-sm font-medium disabled:opacity-40"
+                  style={{ background: "#8b5cf6", color: "#fff" }}
+                >
+                  {aiLoading
+                    ? "Generating…"
+                    : workflow.uploadDescription.trim().length > 0
+                      ? "✨ Write another first caption"
+                      : "✨ Preview first caption"}
+                </button>
+                {aiError && <span className="text-xs text-red-400">{aiError}</span>}
+              </div>
+
+              {workflow.uploadDescription.trim().length > 0 ? (
+                <div className="mt-5">
+                  <label className="text-sm font-medium">First post caption</label>
+                  <p className="mt-1 text-xs" style={{ color: "var(--muted)" }}>
+                    This goes out with your first post. You can edit it. Every later post gets a fresh one.
+                  </p>
+                  <textarea
+                    value={workflow.uploadDescription}
+                    onChange={(e) => updateWorkflow({ uploadDescription: e.target.value })}
+                    className="mt-3 min-h-28 w-full rounded-xl border p-4 outline-none transition focus:border-purple-500"
+                    style={{ background: "var(--background)", borderColor: "#8b5cf6" }}
+                  />
+                </div>
+              ) : (
+                <p className="mt-3 text-xs" style={{ color: "var(--muted)" }}>
+                  Preview the first caption to continue &mdash; that is the one your first post will use.
+                </p>
+              )}
+            </div>
+          ) : (
           <div>
             <div className="flex items-center justify-between">
               <label className="text-sm font-medium">
@@ -350,6 +463,7 @@ export default function UploadContentPage() {
               )}
             </div>
           </div>
+          )}
 
           {uploading && (
             <div className="rounded-xl border p-4 text-sm" style={{ borderColor: "var(--border)", color: "var(--muted)" }}>

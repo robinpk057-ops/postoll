@@ -13,6 +13,7 @@ import { getPlanConfig } from "@/lib/plans";
 import { claimSlotRun } from "@/lib/scheduler/claimRun";
 import { extractExternalPostId } from "@/lib/scheduler/postResult";
 import { isReauthErrorMessage } from "@/lib/scheduler/authErrors";
+import { generateScheduledCaption } from "@/lib/ai/generateScheduledCaption";
 
 import {
   publishInstagramPost,
@@ -1126,15 +1127,49 @@ async function runScheduler(request: Request) {
 
               const template = library[nextIndex];
 
+              // "Write a fresh caption for every post": ask the AI for a new short
+              // caption + 5 hashtags. Any problem falls back to the last caption,
+              // so a caption issue can never stop a post from going out.
+              let cloneTitle = template.title;
+              let cloneCaption = template.caption;
+              let cloneHashtags = template.hashtags || [];
+              try {
+                const { data: captionMeta } = await supabaseAdmin
+                  .from("workflows")
+                  .select("auto_caption, content_idea")
+                  .eq("id", workflowId)
+                  .maybeSingle();
+                const idea = String(captionMeta?.content_idea ?? "").trim();
+                if (captionMeta?.auto_caption && idea) {
+                  const recentCaptions = (allContent ?? [])
+                    .map((row) => String(row.caption ?? "").trim())
+                    .filter(Boolean)
+                    .slice(-5);
+                  const fresh = await generateScheduledCaption({
+                    idea,
+                    previousCaptions: recentCaptions,
+                  });
+                  if (fresh) {
+                    cloneCaption = fresh.caption;
+                    cloneTitle = fresh.caption.slice(0, 90);
+                    cloneHashtags = fresh.hashtags.map((tag) => `#${tag}`);
+                  } else {
+                    console.error(`[auto-caption] no fresh caption for workflow ${workflowId}; reusing the last one`);
+                  }
+                }
+              } catch (captionErr) {
+                console.error("[auto-caption] unexpected error; reusing the last caption:", captionErr);
+              }
+
               const { data: cycled, error: cycleError } = await supabaseAdmin
                 .from("content")
                 .insert({
                   user_id: userId,
                   workflow_id: workflowId,
                   type: template.type,
-                  title: template.title,
-                  caption: template.caption,
-                  hashtags: template.hashtags || [],
+                  title: cloneTitle,
+                  caption: cloneCaption,
+                  hashtags: cloneHashtags,
                   image_url: template.image_url,
                   platform: template.platform || "instagram",
                   status: "queued",
