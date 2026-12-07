@@ -199,7 +199,7 @@ export default function UploadContentPage() {
               </p>
 
               <p className="mt-1 text-xs" style={{ color: "var(--muted)" }}>
-                MP4, MOV, JPG, PNG — 1 file per workflow
+                MP4, MOV, JPG, PNG — 1 file per workflow, up to 50 MB
               </p>
 
               <input

@@ -413,6 +413,7 @@ function AccountsContent() {
 
   const plan = getPlanConfig(planTier as PlanTier);
   const connectedCount = accounts.filter((acc) => acc.connected).length;
+  const reconnectCount = accounts.filter((acc) => acc.connected === false).length;
 
   return (
     <AppShell>
@@ -445,6 +446,12 @@ function AccountsContent() {
                 ? "Checking connections..."
                 : `${connectedCount} of ${platforms.length - 1} channels connected · ${plan.name} (up to ${plan.maxWorkflows} ${plan.maxWorkflows === 1 ? "workflow" : "workflows"})`}
             </span>
+
+            {!loading && reconnectCount > 0 && (
+              <span className="rounded-full border border-amber-500/40 bg-amber-500/15 px-4 py-1.5 text-xs font-bold text-amber-300">
+                {reconnectCount} need{reconnectCount === 1 ? "s" : ""} reconnecting
+              </span>
+            )}
 
             {workflows.length > 0 && (
               <label className="flex items-center gap-2 text-xs font-semibold">
@@ -495,7 +502,9 @@ function AccountsContent() {
         <div className="grid gap-4 md:grid-cols-2">
           {platforms.map((platform) => {
             const account = getAccountForWorkflow(platform.id);
-            const isConnected = Boolean(account);
+            const hasAccount = Boolean(account);
+            const needsReconnect = hasAccount && account?.connected === false;
+            const isConnected = hasAccount && !needsReconnect;
             const isConnecting = connecting === platform.id;
             const isDisconnecting = disconnecting === account?.id;
 
@@ -505,9 +514,11 @@ function AccountsContent() {
                 className="flex flex-col justify-between rounded-2xl border p-6 transition hover:-translate-y-0.5"
                 style={{
                   background: "var(--card)",
-                  borderColor: isConnected
-                    ? "rgba(34,197,94,.4)"
-                    : "var(--border)",
+                  borderColor: needsReconnect
+                    ? "rgba(245,158,11,.5)"
+                    : isConnected
+                      ? "rgba(34,197,94,.4)"
+                      : "var(--border)",
                 }}
               >
                 <div className="flex items-start gap-4">
@@ -528,6 +539,11 @@ function AccountsContent() {
                           Connected
                         </span>
                       )}
+                      {needsReconnect && (
+                        <span className="rounded-full border border-amber-500/40 bg-amber-500/15 px-2.5 py-0.5 text-xs font-bold text-amber-300">
+                          Reconnect needed
+                        </span>
+                      )}
                     </div>
 
                     <p
@@ -537,7 +553,7 @@ function AccountsContent() {
                       {platform.description}
                     </p>
 
-                    {isConnected && account && (
+                    {hasAccount && account && (
                       <div className="mt-3 rounded-xl border border-white/10 bg-black/25 px-3.5 py-2.5">
                         <p className="text-sm font-bold text-white">
                           {account.account_name}
@@ -571,7 +587,7 @@ function AccountsContent() {
                     >
                       Coming soon
                     </button>
-                  ) : isConnected && account ? (
+                  ) : hasAccount && account ? (
                     confirmingId === account.id ? (
                       <div
                         className="w-full rounded-xl border p-3 text-sm sm:max-w-xs"
@@ -614,6 +630,26 @@ function AccountsContent() {
                         </div>
                       </div>
                     ) : (
+                      <>
+                        {needsReconnect && (
+                          <>
+                            <p
+                              className="text-xs leading-5 text-amber-200 sm:max-w-xs sm:text-right"
+                              role="status"
+                            >
+                              Your {platform.name} login expired or was revoked.
+                              Reconnect to keep posting. Your queued posts are safe.
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => handleConnect(platform.id)}
+                              disabled={Boolean(connecting)}
+                              className="w-full rounded-xl bg-[#7C5CFF] px-5 py-2.5 text-sm font-bold text-white transition hover:bg-[#6A48F5] disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
+                            >
+                              {isConnecting ? "Connecting..." : `Reconnect ${platform.name}`}
+                            </button>
+                          </>
+                        )}
                       <button
                         type="button"
                         onClick={() => setConfirmingId(account.id)}
@@ -623,6 +659,7 @@ function AccountsContent() {
                       >
                         {isDisconnecting ? "Disconnecting..." : "Disconnect"}
                       </button>
+                      </>
                     )
                   ) : (
                     <button
