@@ -556,6 +556,21 @@ export default function SchedulePage() {
 
                 </div>
 
+                {uploadedContentCount > 1 && (
+                  <p
+                    className="mt-3 rounded-lg border px-3 py-2 text-xs"
+                    style={{
+                      borderColor: "rgba(251,191,36,.35)",
+                      background: "rgba(251,191,36,.08)",
+                      color: "#fcd34d",
+                    }}
+                  >
+                    This workflow has one file, so it will be posted {uploadedContentCount} times a day
+                    at the times below. Spread the times apart so your feed doesn&apos;t look repetitive,
+                    or choose 1 per day.
+                  </p>
+                )}
+
               </div>
 
             ) : (

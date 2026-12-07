@@ -1,11 +1,12 @@
 ﻿"use client";
 
 import { parseCaptionFromDescription } from "@/lib/content/captionFromDescription";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import AppShell from "../../../AppShell";
 import { useWorkflow } from "../context";
 import { createClient } from "@/lib/supabase/client";
+import { computePreview } from "@/lib/workflows/schedulePreview";
 
 type DatabaseSource = "ai_generated" | "user_uploaded";
 
@@ -71,6 +72,39 @@ export default function ReviewPage() {
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+
+  // Live status of the accounts picked on the previous step, so Review can warn
+  // about any that will not post (login expired, disconnected, removed).
+  const [accountStatus, setAccountStatus] = useState<Record<string, boolean> | null>(null);
+  const [statusReload, setStatusReload] = useState(0);
+
+  useEffect(() => {
+    const ids = (workflow?.selectedAccounts ?? []).map((a) => a.accountId);
+    if (ids.length === 0) {
+      setAccountStatus({});
+      return;
+    }
+    let active = true;
+    (async () => {
+      const { data, error: statusError } = await supabase
+        .from("accounts")
+        .select("id, connected")
+        .in("id", ids);
+      if (!active) return;
+      if (statusError) {
+        // If we cannot check, do not warn and do not block.
+        setAccountStatus(null);
+        return;
+      }
+      const map: Record<string, boolean> = {};
+      for (const row of data ?? []) map[row.id] = row.connected !== false;
+      setAccountStatus(map);
+    })();
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [workflow?.selectedAccounts, statusReload]);
 
   /*
   |--------------------------------------------------------------------------
@@ -352,6 +386,15 @@ export default function ReviewPage() {
         throw new Error("Please select at least one social account on the Accounts step.");
       }
 
+      if (
+        accountStatus &&
+        workflow.selectedAccounts.every((a) => accountStatus[a.accountId] !== true)
+      ) {
+        throw new Error(
+          "None of the selected accounts can post right now. Reconnect at least one on the Accounts page, then try again."
+        );
+      }
+
       const contentType = getContentType();
       const postsPerDay = getPostsPerDay();
       const durationType = getDurationType();
@@ -617,6 +660,25 @@ export default function ReviewPage() {
   const postsPerDay =
     getPostsPerDay();
 
+  const preview = computePreview({
+    days: workflow?.scheduleDays ?? [],
+    times:
+      workflow?.scheduleSlots?.length
+        ? workflow.scheduleSlots.map((slot) => slot.time)
+        : (workflow?.scheduleTimes ?? []),
+    timezone: workflow?.timezone || "UTC",
+    duration: workflow?.scheduleDuration || "unlimited",
+    customStart: workflow?.customStartDate || null,
+    customEnd: workflow?.customEndDate || null,
+  });
+
+  const accountRows = (workflow?.selectedAccounts ?? []).map((acc) => ({
+    ...acc,
+    ok: accountStatus === null ? true : accountStatus[acc.accountId] === true,
+  }));
+  const blockedAccounts = accountRows.filter((acc) => !acc.ok);
+  const noUsableAccounts = accountRows.length > 0 && blockedAccounts.length === accountRows.length;
+
   /*
   |--------------------------------------------------------------------------
   | PAGE
@@ -656,76 +718,148 @@ export default function ReviewPage() {
         </div>
 
         {databaseSource === "user_uploaded" ? (
-          <ReviewCard title="Upload Workflow Summary">
-            <ReviewRow
-              label="Workflow Name"
-              value={workflow?.name?.trim() || "Not provided"}
-            />
+          <>
+            {(preview.skipsToday || blockedAccounts.length > 0) && (
+              <div className="mb-5 space-y-3">
+                {preview.skipsToday && (
+                  <div
+                    role="note"
+                    className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-200"
+                  >
+                    Today&apos;s posting time has already passed, so the first post will go out on{" "}
+                    <strong>{preview.first?.label ?? "your next posting day"}</strong>.
+                  </div>
+                )}
 
-            <ReviewRow
-              label="Description"
-              value={workflow?.uploadDescription?.trim() || "Not provided"}
-            />
+                {blockedAccounts.length > 0 && (
+                  <div
+                    role="alert"
+                    className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-200"
+                  >
+                    <p className="font-semibold">
+                      {noUsableAccounts
+                        ? "None of your selected accounts can post right now."
+                        : `${blockedAccounts.length} of ${accountRows.length} selected accounts won't post until reconnected.`}
+                    </p>
+                    <ul className="mt-1.5 list-disc pl-5 text-xs text-amber-100/90">
+                      {blockedAccounts.map((acc) => (
+                        <li key={acc.accountId}>
+                          {acc.accountName} ({platformName(acc.platform)})
+                        </li>
+                      ))}
+                    </ul>
+                    <p className="mt-2 text-xs text-amber-100/80">
+                      {noUsableAccounts
+                        ? "Reconnect at least one account to activate this workflow."
+                        : "You can still activate now \u2014 the other accounts will post, and these start posting again as soon as you reconnect them."}
+                    </p>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <a
+                        href="/accounts"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="rounded-lg border border-amber-400/40 px-3 py-1.5 text-xs font-semibold text-amber-100 transition hover:bg-amber-400/10"
+                      >
+                        Open Accounts in a new tab &rarr;
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => setStatusReload((n) => n + 1)}
+                        className="rounded-lg border border-amber-400/40 px-3 py-1.5 text-xs font-semibold text-amber-100 transition hover:bg-amber-400/10"
+                      >
+                        I&apos;ve reconnected &mdash; check again
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
 
-            <ReviewRow
-              label="Selected Day"
-              value={
-                workflow?.scheduleDays?.length
-                  ? workflow.scheduleDays.join(", ")
-                  : "Not selected"
-              }
-            />
+            <ReviewCard title="Upload Workflow Summary">
+              <ReviewRow
+                label="Workflow Name"
+                value={workflow?.name?.trim() || "Not provided"}
+              />
 
-            <ReviewRow
-              label="Time"
-              value={
-                workflow?.scheduleTimes?.length
-                  ? workflow.scheduleTimes.join(", ")
-                  : "Not selected"
-              }
-            />
+              <ReviewRow
+                label="Caption & hashtags"
+                value={workflow?.uploadDescription?.trim() || "Not provided"}
+              />
 
-            <ReviewRow
-              label="Duration (Months)"
-              value={workflow?.scheduleDuration || "Not selected"}
-            />
+              <ReviewRow
+                label="Content file"
+                value={
+                  workflow?.uploadFiles?.length
+                    ? workflow.uploadFiles
+                        .map((file: any) => {
+                          if (typeof file === "string") {
+                            const clean = file.split("?")[0];
+                            const parts = clean.split("/");
+                            return friendlyFileName(
+                              decodeURIComponent(parts[parts.length - 1] || "Uploaded file")
+                            );
+                          }
+                          return file.name;
+                        })
+                        .join(", ")
+                    : "Not provided"
+                }
+              />
 
-            <ReviewRow
-              label="File Name"
-              value={
-                workflow?.uploadFiles?.length
-                  ? workflow.uploadFiles
-                      .map((file: any) => {
-                        if (typeof file === "string") {
-                          const clean = file.split("?")[0];
-                          const parts = clean.split("/");
-                          return decodeURIComponent(
-                            parts[parts.length - 1] || "Uploaded File"
-                          );
-                        }
-                        return file.name;
-                      })
-                      .join(", ")
-                  : "Not provided"
-              }
-            />
+              <ReviewRow
+                label="Posting days"
+                value={preview.daysLabel || "Not selected"}
+              />
 
-            <ReviewRow
-              label="Selected Account"
-              value={
-                workflow?.selectedAccounts?.length
-                  ? workflow.selectedAccounts
-                      .map(
-                        (acc) =>
-                          `${acc.accountName} (${acc.platform.toUpperCase()})`
-                      )
-                      .join(", ")
-                  : workflow?.platforms?.length
-                    ? workflow.platforms.join(", ")
+              <ReviewRow
+                label="Posting times"
+                value={
+                  preview.timesLabel
+                    ? `${preview.timesLabel} (${workflow?.timezone || "UTC"})`
                     : "Not selected"
-              }
-            />
-          </ReviewCard>
+                }
+              />
+
+              <ReviewRow label="Runs for" value={preview.durationLabel} />
+
+              <ReviewRow
+                label="First post"
+                value={preview.first?.label ?? "No upcoming post \u2014 check your days and times"}
+              />
+
+              <ReviewRow
+                label="Last post"
+                value={
+                  preview.totalPosts === null
+                    ? "Runs until you stop it"
+                    : preview.last?.label ?? "\u2014"
+                }
+              />
+
+              {preview.totalPosts !== null && (
+                <ReviewRow
+                  label="Total posts"
+                  value={`${preview.totalPosts} ${preview.totalPosts === 1 ? "post" : "posts"} per account`}
+                />
+              )}
+
+              <ReviewRow
+                label="Posts to"
+                value={
+                  accountRows.length
+                    ? accountRows
+                        .map(
+                          (acc) =>
+                            `${acc.accountName} (${platformName(acc.platform)})${acc.ok ? "" : " \u2014 needs reconnecting"}`
+                        )
+                        .join(", ")
+                    : workflow?.platforms?.length
+                      ? workflow.platforms.map(platformName).join(", ")
+                      : "Not selected"
+                }
+              />
+            </ReviewCard>
+          </>
         ) : (
           <>
         {/* WORKFLOW */}
@@ -1068,7 +1202,8 @@ export default function ReviewPage() {
             type="button"
             disabled={
               loading ||
-              !databaseSource
+              !databaseSource ||
+              noUsableAccounts
             }
             onClick={
               activateWorkflow
@@ -1130,6 +1265,29 @@ function ReviewCard({
 | REVIEW ROW
 |--------------------------------------------------------------------------
 */
+
+const PLATFORM_NAMES: Record<string, string> = {
+  instagram: "Instagram",
+  facebook: "Facebook",
+  youtube: "YouTube",
+  linkedin: "LinkedIn",
+  tiktok: "TikTok",
+  x: "X",
+};
+
+function platformName(platform: string): string {
+  const key = String(platform || "").toLowerCase();
+  return PLATFORM_NAMES[key] ?? key.charAt(0).toUpperCase() + key.slice(1);
+}
+
+// Uploaded files are stored as "<timestamp>-<random>.<ext>"; show something calmer.
+function friendlyFileName(name: string): string {
+  const ext = name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
+  if (/^\d{10,}-[a-z0-9]+\.[a-z0-9]+$/i.test(name)) {
+    return ext === "mp4" || ext === "mov" || ext === "webm" ? `Uploaded video (.${ext})` : `Uploaded image (.${ext})`;
+  }
+  return name;
+}
 
 function ReviewRow({
   label,
