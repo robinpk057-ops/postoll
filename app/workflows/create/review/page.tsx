@@ -443,7 +443,8 @@ export default function ReviewPage() {
                 content_idea: (workflow.contentIdea ?? "").trim() || null,
               }
             : {}),
-          ...(workflow.fixedLineEnabled &&
+          ...(workflow.autoCaption &&
+          workflow.fixedLineEnabled &&
           (workflow.fixedLine ?? "").trim() &&
           databaseSource === "user_uploaded"
             ? { fixed_caption_line: workflow.fixedLine.trim() }
@@ -524,7 +525,7 @@ export default function ReviewPage() {
                 type: fileType,
                 title: parsedCaption.title,
                 caption: composeCaption(
-                  workflow.fixedLineEnabled ? workflow.fixedLine : "",
+                  workflow.autoCaption && workflow.fixedLineEnabled ? workflow.fixedLine : "",
                   parsedCaption.caption
                 ) || parsedCaption.caption,
                 hashtags: parsedCaption.hashtags,
@@ -802,7 +803,7 @@ export default function ReviewPage() {
                 value={workflow?.uploadDescription?.trim() || "Not provided"}
               />
 
-              {workflow?.fixedLineEnabled && (workflow.fixedLine ?? "").trim() && (
+              {workflow?.autoCaption && workflow?.fixedLineEnabled && (workflow.fixedLine ?? "").trim() && (
                 <ReviewRow
                   label="First line of every post"
                   value={workflow.fixedLine.trim()}
