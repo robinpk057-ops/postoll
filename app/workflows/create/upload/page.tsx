@@ -5,7 +5,7 @@ import AppShell from "../../../AppShell";
 import { useWorkflow } from "../context";
 import { useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
-import { cleanHashtags } from "@/lib/content/autoCaption";
+import { cleanHashtags, composeCaption } from "@/lib/content/autoCaption";
 
 export default function UploadContentPage() {
   const router = useRouter();
@@ -71,8 +71,29 @@ export default function UploadContentPage() {
     Boolean(selectedFile) &&
     Boolean((workflow.name || "").trim()) &&
     workflow.uploadDescription.trim().length > 0 &&
-    (!workflow.autoCaption || (workflow.contentIdea ?? "").trim().length >= 10) &&
-    (!workflow.fixedLineEnabled || (workflow.fixedLine ?? "").trim().length > 0);
+    (!workflow.autoCaption ||
+      ((workflow.contentIdea ?? "").trim().length >= 10 && Boolean(workflow.captionGenerated))) &&
+    (!workflow.autoCaption ||
+      !workflow.fixedLineEnabled ||
+      (workflow.fixedLine ?? "").trim().length > 0);
+
+  const fixedActive = autoCaption && Boolean(workflow.fixedLineEnabled);
+  const mainText = autoCaption && !workflow.captionGenerated ? "" : workflow.uploadDescription;
+  const previewText = composeCaption(fixedActive ? workflow.fixedLine : "", mainText);
+
+  const continueHint = !selectedFile
+    ? "Choose a file to continue."
+    : !(workflow.name || "").trim()
+      ? "Enter a workflow name to continue."
+      : autoCaption && !ideaReady
+        ? "Describe your content (at least 10 characters) to continue."
+        : autoCaption && !workflow.captionGenerated
+          ? "Generate your first caption to continue."
+          : fixedActive && !(workflow.fixedLine ?? "").trim()
+            ? "Type your first line, or untick it, to continue."
+            : workflow.uploadDescription.trim().length === 0
+              ? "Write your caption and hashtags to continue."
+              : "";
 
   function handleSingleFile(file: File | undefined) {
     if (!file) return;
@@ -298,7 +319,7 @@ export default function UploadContentPage() {
             )}
           </div>
 
-          {/* AUTO CAPTION TOGGLE */}
+          {/* CAPTION MODE */}
           <div
             className="flex items-start justify-between gap-4 rounded-xl border p-4"
             style={{ borderColor: autoCaption ? "#8b5cf6" : "var(--border)" }}
@@ -306,8 +327,8 @@ export default function UploadContentPage() {
             <div>
               <p className="text-sm font-semibold">Write a fresh caption for every post</p>
               <p className="mt-1 text-xs" style={{ color: "var(--muted)" }}>
-                On: Postoll writes a new short caption and 5 hashtags each time this workflow posts, based on
-                your content idea. Off: the caption you write is reused every time.
+                Off: you write one caption and hashtags that are used for every post. On: Postoll writes a new
+                caption and 5 hashtags for each post.
               </p>
             </div>
             <button
@@ -324,52 +345,66 @@ export default function UploadContentPage() {
             </button>
           </div>
 
-          {/* DESCRIPTION & CAPTION */}
           {autoCaption ? (
-            <div>
-              <div className="flex items-center justify-between">
-                <label className="text-sm font-medium">What is this content about?</label>
-                <span className="text-xs" style={{ color: ideaReady ? "#8b5cf6" : "var(--muted)" }}>
-                  Required
-                </span>
-              </div>
-              <textarea
-                value={contentIdea}
-                readOnly={Boolean(workflow.captionGenerated)}
-                onChange={(e) => updateWorkflow({ contentIdea: e.target.value })}
-                placeholder="Example: Our handmade cookie shop. This video shows fresh chocolate chip cookies coming out of the oven."
-                className="mt-3 min-h-28 w-full rounded-xl border p-4 outline-none transition focus:border-purple-500"
-                style={{
-                  background: "var(--background)",
-                  borderColor: ideaReady ? "#8b5cf6" : "var(--border)",
-                }}
-              />
-              <div className="mt-3 flex flex-wrap items-center gap-3">
-                {!workflow.captionGenerated ? (
-                  <button
-                    type="button"
-                    disabled={aiLoading || !ideaReady}
-                    onClick={previewFirstCaption}
-                    className="rounded-xl px-4 py-2 text-sm font-medium disabled:opacity-40"
-                    style={{ background: "#8b5cf6", color: "#fff" }}
-                  >
-                    {aiLoading ? "Generating…" : "✨ Generate first caption (1 credit)"}
-                  </button>
-                ) : (
-                  <span className="text-xs" style={{ color: "var(--muted)" }}>
-                    Caption generated. Each workflow gets one AI caption &mdash; you can still edit the text
-                    below by hand.
+            <div className="space-y-6">
+              {/* IDEA + ONE-TIME GENERATE */}
+              <div>
+                <div className="flex items-center justify-between">
+                  <label className="text-sm font-medium">What is this content about?</label>
+                  <span className="text-xs" style={{ color: ideaReady ? "#8b5cf6" : "var(--muted)" }}>
+                    Required
                   </span>
-                )}
-                {aiError && <span className="text-xs text-red-400">{aiError}</span>}
+                </div>
+                <p className="mt-1 text-xs" style={{ color: "var(--muted)" }}>
+                  Postoll uses this to write your first caption (1 credit, once per workflow) and a new caption for
+                  every later post.
+                </p>
+                <textarea
+                  value={contentIdea}
+                  readOnly={Boolean(workflow.captionGenerated)}
+                  onChange={(e) => updateWorkflow({ contentIdea: e.target.value })}
+                  placeholder="Example: Our handmade cookie shop. This video shows fresh chocolate chip cookies coming out of the oven."
+                  className="mt-3 min-h-28 w-full rounded-xl border p-4 outline-none transition focus:border-purple-500 read-only:opacity-70"
+                  style={{
+                    background: "var(--background)",
+                    borderColor: ideaReady ? "#8b5cf6" : "var(--border)",
+                  }}
+                />
+                <div className="mt-3 flex flex-wrap items-center gap-3">
+                  {!workflow.captionGenerated ? (
+                    <>
+                      <button
+                        type="button"
+                        disabled={aiLoading || !ideaReady}
+                        onClick={previewFirstCaption}
+                        className="rounded-xl px-4 py-2 text-sm font-medium disabled:opacity-40"
+                        style={{ background: "#8b5cf6", color: "#fff" }}
+                      >
+                        {aiLoading ? "Generating…" : "✨ Generate first caption (1 credit)"}
+                      </button>
+                      {!ideaReady && (
+                        <span className="text-xs" style={{ color: "var(--muted)" }}>
+                          Write at least 10 characters to generate.
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    <span className="text-xs" style={{ color: "var(--muted)" }}>
+                      Caption generated. Each workflow gets one AI caption &mdash; you can still edit the text below
+                      by hand.
+                    </span>
+                  )}
+                  {aiError && <span className="text-xs text-red-400">{aiError}</span>}
+                </div>
               </div>
 
-              {workflow.uploadDescription.trim().length > 0 ? (
-                <div className="mt-5">
+              {/* FIRST CAPTION (after generating) */}
+              {workflow.captionGenerated && (
+                <div>
                   <label className="text-sm font-medium">First post caption</label>
                   <p className="mt-1 text-xs" style={{ color: "var(--muted)" }}>
-                    This goes out with your first post. You can edit it by hand. Every later post gets a new
-                    caption written automatically.
+                    This goes out with your first post. Every later post gets a new caption and hashtags
+                    automatically.
                   </p>
                   <textarea
                     value={workflow.uploadDescription}
@@ -378,150 +413,82 @@ export default function UploadContentPage() {
                     style={{ background: "var(--background)", borderColor: "#8b5cf6" }}
                   />
                 </div>
-              ) : (
-                <p className="mt-3 text-xs" style={{ color: "var(--muted)" }}>
-                  Generate the first caption to continue &mdash; it is the one your first post will use. You get
-                  one AI caption per workflow.
-                </p>
               )}
+
+              {/* OPTIONAL PERMANENT FIRST LINE */}
+              <div>
+                <label className="flex cursor-pointer items-start gap-3">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(workflow.fixedLineEnabled)}
+                    onChange={(e) => updateWorkflow({ fixedLineEnabled: e.target.checked })}
+                    className="mt-0.5 h-4 w-4 shrink-0 accent-[#7C5CFF]"
+                  />
+                  <span>
+                    <span className="text-sm font-medium">Optional: add a permanent first line to every post</span>
+                    <span className="mt-0.5 block text-xs" style={{ color: "var(--muted)" }}>
+                      Goes at the very start of each post&apos;s description, before the caption. For example:
+                      Follow @youraccount.
+                    </span>
+                  </span>
+                </label>
+                {workflow.fixedLineEnabled && (
+                  <textarea
+                    value={workflow.fixedLine ?? ""}
+                    maxLength={300}
+                    onChange={(e) => updateWorkflow({ fixedLine: e.target.value })}
+                    placeholder="Example: Follow @youraccount"
+                    className="mt-3 min-h-16 w-full rounded-xl border p-3 text-sm outline-none transition focus:border-purple-500"
+                    style={{
+                      background: "var(--background)",
+                      borderColor: (workflow.fixedLine ?? "").trim() ? "#8b5cf6" : "var(--border)",
+                    }}
+                  />
+                )}
+              </div>
             </div>
           ) : (
-          <div>
-            <div className="flex items-center justify-between">
-              <label className="text-sm font-medium">
-                Tell Postoll about this content
-              </label>
-
-              <span
-                className="text-xs"
-                style={{
-                  color:
-                    workflow.uploadDescription.trim().length > 0
-                      ? "#8b5cf6"
-                      : "var(--muted)",
-                }}
-              >
-                Required
-              </span>
-            </div>
-
-            <textarea
-              value={workflow.uploadDescription}
-              onChange={(e) =>
-                updateWorkflow({
-                  uploadDescription: e.target.value,
-                })
-              }
-              placeholder="Example: This is a new product launch video for our luxury watch collection. The video shows the watch, its design and premium features."
-              className="mt-3 min-h-36 w-full rounded-xl border p-4 outline-none transition focus:border-purple-500"
-              style={{
-                background: "var(--background)",
-                borderColor:
-                  workflow.uploadDescription.trim().length > 0
-                    ? "#8b5cf6"
-                    : "var(--border)",
-              }}
-            />
-
-            <div className="mt-3 flex flex-wrap items-center gap-3">
-              {workflow.captionGenerated ? (
-                <span className="text-xs" style={{ color: "var(--muted)" }}>
-                  Caption generated. Each workflow gets one AI caption &mdash; you can still edit the text
-                  above by hand.
-                </span>
-              ) : (
-              <button
-                type="button"
-                disabled={aiLoading || workflow.uploadDescription.trim().length < 10}
-                onClick={async () => {
-                  setAiError("");
-                  setAiLoading(true);
-                  try {
-                    const res = await fetch("/api/ai/caption", {
-                      method: "POST",
-                      headers: { "Content-Type": "application/json" },
-                      body: JSON.stringify({
-                        description: workflow.uploadDescription,
-                        contentType: "post",
-                      }),
-                    });
-                    const data = await res.json().catch(() => ({}));
-                    if (!res.ok) {
-                      throw new Error(data.error || "Generate failed");
-                    }
-                    const tags = cleanHashtags(data.hashtags)
-                      .map((t) => `#${t}`)
-                      .join(" ");
-                    updateWorkflow({
-                      uploadDescription: [data.caption, tags]
-                        .filter(Boolean)
-                        .join("\n\n"),
-                      captionGenerated: true,
-                    });
-                  } catch (e) {
-                    setAiError(
-                      e instanceof Error ? e.message : "Generate failed"
-                    );
-                  } finally {
-                    setAiLoading(false);
-                  }
-                }}
-                className="rounded-xl px-4 py-2 text-sm font-medium disabled:opacity-40"
-                style={{
-                  background: "#8b5cf6",
-                  color: "#fff",
-                }}
-              >
-                {aiLoading ? "Generating…" : "✨ Generate caption & hashtags (1 credit)"}
-              </button>
-              )}
-              {aiError && (
-                <span className="text-xs text-red-400">{aiError}</span>
-              )}
-            </div>
-          </div>
-          )}
-
-          {/* PERMANENT FIRST LINE */}
-          <div
-            className="rounded-xl border p-4"
-            style={{ borderColor: workflow.fixedLineEnabled ? "#8b5cf6" : "var(--border)" }}
-          >
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <p className="text-sm font-semibold">Add a permanent first line to every post</p>
-                <p className="mt-1 text-xs" style={{ color: "var(--muted)" }}>
-                  Goes at the very start of every post&apos;s description, before the caption. For example:
-                  Follow @youraccount. Works with your own caption or the AI one.
-                </p>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={Boolean(workflow.fixedLineEnabled)}
-                aria-label="Add a permanent first line to every post"
-                onClick={() => updateWorkflow({ fixedLineEnabled: !workflow.fixedLineEnabled })}
-                className={`relative h-6 w-11 shrink-0 rounded-full transition ${workflow.fixedLineEnabled ? "bg-[#7C5CFF]" : "bg-zinc-700"}`}
-              >
+            <div>
+              <div className="flex items-center justify-between">
+                <label className="text-sm font-medium">Your caption and hashtags</label>
                 <span
-                  className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition-all ${workflow.fixedLineEnabled ? "left-[22px]" : "left-0.5"}`}
-                />
-              </button>
-            </div>
-            {workflow.fixedLineEnabled && (
+                  className="text-xs"
+                  style={{ color: workflow.uploadDescription.trim().length > 0 ? "#8b5cf6" : "var(--muted)" }}
+                >
+                  Required
+                </span>
+              </div>
+              <p className="mt-1 text-xs" style={{ color: "var(--muted)" }}>
+                This text is posted with every post. Add your own hashtags too, for example #yourbrand #product.
+              </p>
               <textarea
-                value={workflow.fixedLine ?? ""}
-                maxLength={300}
-                onChange={(e) => updateWorkflow({ fixedLine: e.target.value })}
-                placeholder="Example: Follow @youraccount"
-                className="mt-3 min-h-16 w-full rounded-xl border p-3 text-sm outline-none transition focus:border-purple-500"
+                value={workflow.uploadDescription}
+                onChange={(e) => updateWorkflow({ uploadDescription: e.target.value })}
+                placeholder="Example: Our new watch collection is here. Premium design for every day. #watches #style #newcollection"
+                className="mt-3 min-h-36 w-full rounded-xl border p-4 outline-none transition focus:border-purple-500"
                 style={{
                   background: "var(--background)",
-                  borderColor: (workflow.fixedLine ?? "").trim() ? "#8b5cf6" : "var(--border)",
+                  borderColor: workflow.uploadDescription.trim().length > 0 ? "#8b5cf6" : "var(--border)",
                 }}
               />
-            )}
-          </div>
+            </div>
+          )}
+
+          {/* PREVIEW */}
+          {previewText && (
+            <div className="rounded-xl border p-4" style={{ borderColor: "var(--border)" }}>
+              <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: "var(--muted)" }}>
+                How your first post will look
+              </p>
+              <p className="mt-2 whitespace-pre-wrap break-words text-sm">{previewText}</p>
+              {autoCaption && (
+                <p className="mt-3 text-xs" style={{ color: "var(--muted)" }}>
+                  Later posts get a new caption and hashtags each time
+                  {workflow.fixedLineEnabled && (workflow.fixedLine ?? "").trim() ? ", with the same first line" : ""}.
+                </p>
+              )}
+            </div>
+          )}
 
           {uploading && (
             <div className="rounded-xl border p-4 text-sm" style={{ borderColor: "var(--border)", color: "var(--muted)" }}>
@@ -533,6 +500,12 @@ export default function UploadContentPage() {
             <div className="rounded-xl border border-destructive/20 bg-destructive/10 p-4 text-sm text-destructive">
               {uploadError}
             </div>
+          )}
+
+          {!canContinue && !uploading && continueHint && (
+            <p className="text-right text-xs" style={{ color: "var(--muted)" }}>
+              {continueHint}
+            </p>
           )}
 
           {/* BUTTONS */}
