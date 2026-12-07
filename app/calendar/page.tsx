@@ -1,9 +1,9 @@
 ﻿"use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import AppShell from "../AppShell";
-import { createClient } from "@/lib/supabase/client";
+import ScheduleModal from "./ScheduleModal";
 
 type CalendarPost = {
   id: string;
@@ -185,56 +185,7 @@ function StatusBadge({ status }: { status: string }) {
   );
 }
 
-function TimePicker24({
-  value,
-  onChange,
-}: {
-  value: string;
-  onChange: (v: string) => void;
-}) {
-  const [h, m] = (value || "09:00").split(":");
-  const hour = Number(h) || 0;
-  const minute = Number(m) || 0;
-
-  function set(h2: number, m2: number) {
-    onChange(
-      `${String(h2).padStart(2, "0")}:${String(m2).padStart(2, "0")}`
-    );
-  }
-
-  return (
-    <div className="flex items-center gap-2">
-      <select
-        value={hour}
-        onChange={(e) => set(Number(e.target.value), minute)}
-        className="rounded-lg border px-3 py-2 text-sm text-white"
-        style={{ background: "#0b0b0f", borderColor: "#2e2e38" }}
-      >
-        {Array.from({ length: 24 }, (_, i) => (
-          <option key={i} value={i}>
-            {String(i).padStart(2, "0")}
-          </option>
-        ))}
-      </select>
-      <span>:</span>
-      <select
-        value={minute}
-        onChange={(e) => set(hour, Number(e.target.value))}
-        className="rounded-lg border px-3 py-2 text-sm text-white"
-        style={{ background: "#0b0b0f", borderColor: "#2e2e38" }}
-      >
-        {Array.from({ length: 60 }, (_, i) => (
-          <option key={i} value={i}>
-            {String(i).padStart(2, "0")}
-          </option>
-        ))}
-      </select>
-    </div>
-  );
-}
-
 export default function CalendarPage() {
-  const supabase = createClient();
   const days = useMemo(() => buildDays(30), []);
   const todayKey = useMemo(() => toDateKey(new Date()), []);
 
@@ -259,33 +210,11 @@ export default function CalendarPage() {
   );
   const [visibleDayCount, setVisibleDayCount] = useState<number>(10);
 
-  const [editingPostId, setEditingPostId] = useState<string | null>(null);
-  const [editingAccountLabel, setEditingAccountLabel] = useState<string | null>(
-    null
-  );
-
-  const [modalDate, setModalDate] = useState<string | null>(null);
-  const [file, setFile] = useState<File | null>(null);
-  const [reusedMediaUrl, setReusedMediaUrl] = useState<string | null>(null);
-  const [perAccountFiles, setPerAccountFiles] = useState<
-    Record<string, File | null>
-  >({});
-  const [usePerAccountFiles, setUsePerAccountFiles] = useState(false);
-
-  const [caption, setCaption] = useState("");
-  const [usePerAccountCaptions, setUsePerAccountCaptions] = useState(false);
-  const [perAccountCaptions, setPerAccountCaptions] = useState<
-    Record<string, string>
-  >({});
-
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const accountFileInputRefs = useRef<Record<string, HTMLInputElement | null>>(
-    {}
-  );
-
-  const [time, setTime] = useState("09:00");
-  const [selectedAccountIds, setSelectedAccountIds] = useState<string[]>([]);
-  const [saving, setSaving] = useState(false);
+  const [modal, setModal] = useState<{
+    date: string;
+    post: CalendarPost | null;
+    initialTime: string;
+  } | null>(null);
 
   const timezone = useMemo(() => {
     try {
@@ -294,12 +223,6 @@ export default function CalendarPage() {
       return "UTC";
     }
   }, []);
-
-  const isSelectedTimePastToday = useMemo(() => {
-    if (modalDate !== todayKey) return false;
-    const nowHHMM = getCurrentTimeHHMMInTz(timezone);
-    return time < nowHHMM;
-  }, [modalDate, todayKey, time, timezone]);
 
   function toggleDateCollapse(dateKey: string) {
     setCollapsedByDate((prev) => ({
@@ -340,12 +263,6 @@ export default function CalendarPage() {
       );
 
       setAccounts(filtered);
-      setSelectedAccountIds((prev) => {
-        const validPrev = prev.filter((id) =>
-          filtered.some((a) => a.id === id)
-        );
-        return validPrev;
-      });
     } catch (e) {
       setError(e instanceof Error ? e.message : "Load failed");
     } finally {
@@ -359,21 +276,12 @@ export default function CalendarPage() {
 
   function openModalForDate(dateKey: string) {
     setError("");
-    setEditingPostId(null);
-    setEditingAccountLabel(null);
-    setFile(null);
-    setReusedMediaUrl(null);
-    setPerAccountFiles({});
-    setUsePerAccountFiles(false);
-    setCaption("");
-    setPerAccountCaptions({});
-    setUsePerAccountCaptions(false);
-    if (dateKey === todayKey) {
-      setTime(getCurrentTimeHHMMInTz(timezone));
-    } else {
-      setTime("09:00");
-    }
-        setModalDate(dateKey);
+    setModal({
+      date: dateKey,
+      post: null,
+      initialTime:
+        dateKey === todayKey ? getCurrentTimeHHMMInTz(timezone) : "09:00",
+    });
   }
 
   function openRescheduleModal(post: CalendarPost) {
@@ -382,21 +290,11 @@ export default function CalendarPage() {
       return;
     }
     setError("");
-    setEditingPostId(post.id);
-    setEditingAccountLabel(
-      `${post.account_name || post.platform || "Account"}${post.platform ? ` (${post.platform})` : ""}`
-    );
-    setFile(null);
-    setPerAccountFiles({});
-    setUsePerAccountFiles(false);
-    setReusedMediaUrl(post.media_url || null);
-    setCaption(post.caption || "");
-    setPerAccountCaptions({});
-    setUsePerAccountCaptions(false);
-    const targetDate = post.scheduled_date || todayKey;
-    const postTime = (post.scheduled_time || "09:00").slice(0, 5);
-    setTime(postTime);
-    setModalDate(targetDate);
+    setModal({
+      date: post.scheduled_date || todayKey,
+      post,
+      initialTime: (post.scheduled_time || "09:00").slice(0, 5),
+    });
   }
 
   async function handleDeletePost(post: CalendarPost) {
@@ -425,23 +323,6 @@ export default function CalendarPage() {
       setError(e instanceof Error ? e.message : "Delete failed");
     } finally {
       setDeletingId(null);
-    }
-  }
-
-  function toggleAccount(id: string) {
-    setSelectedAccountIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
-    );
-  }
-
-  const allSelected =
-    accounts.length > 0 && selectedAccountIds.length === accounts.length;
-
-  function toggleSelectAll() {
-    if (allSelected) {
-      setSelectedAccountIds([]);
-    } else {
-      setSelectedAccountIds(accounts.map((a) => a.id));
     }
   }
 
@@ -531,191 +412,6 @@ export default function CalendarPage() {
     }));
   }
 
-  async function uploadMediaFile(
-    userId: string,
-    dateKey: string,
-    targetFile: File,
-    suffix: string
-  ) {
-    const ext = targetFile.name.split(".").pop() || "bin";
-    const path = `${userId}/calendar/${dateKey}/${Date.now()}-${suffix}.${ext}`;
-
-    const { error: upErr } = await supabase.storage
-      .from("postoll-media")
-      .upload(path, targetFile, { upsert: false });
-
-    if (upErr) throw upErr;
-
-    const {
-      data: { publicUrl },
-    } = supabase.storage.from("postoll-media").getPublicUrl(path);
-
-    return publicUrl;
-  }
-
-  const chosenAccounts = useMemo(
-    () => accounts.filter((a) => selectedAccountIds.includes(a.id)),
-    [accounts, selectedAccountIds]
-  );
-
-  const canSubmit = useMemo(() => {
-    if (!modalDate || saving) return false;
-    if (editingPostId) {
-      return Boolean(file || reusedMediaUrl);
-    }
-    if (selectedAccountIds.length === 0) return false;
-    if (file || reusedMediaUrl) return true;
-    if (usePerAccountFiles) {
-      return chosenAccounts.some((acc) => Boolean(perAccountFiles[acc.id]));
-    }
-    return false;
-  }, [
-    modalDate,
-    saving,
-    editingPostId,
-    selectedAccountIds.length,
-    file,
-    reusedMediaUrl,
-    usePerAccountFiles,
-    chosenAccounts,
-    perAccountFiles,
-  ]);
-
-  async function submitPost() {
-    if (!modalDate || !canSubmit) return;
-
-    setSaving(true);
-    setError("");
-    setNotice("");
-
-    try {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-      if (!user) throw new Error("Not signed in");
-
-      let defaultUrl: string | null = reusedMediaUrl;
-      if (file) {
-        defaultUrl = await uploadMediaFile(user.id, modalDate, file, "default");
-      }
-
-      if (editingPostId) {
-        const res = await fetch("/api/calendar/posts", {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            id: editingPostId,
-            scheduled_date: modalDate,
-            scheduled_time: time.length === 5 ? `${time}:00` : time,
-            timezone,
-            media_url: defaultUrl,
-            caption,
-          }),
-        });
-        const json = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          throw new Error(json.error || "Failed to reschedule post");
-        }
-        const updatedTime = json.post?.scheduled_time
-          ? String(json.post.scheduled_time).slice(0, 5)
-          : time;
-        setNotice(
-          json.adjustedFromPastTime
-            ? `Updated schedule on ${editingAccountLabel || "account"} to ${modalDate} ${updatedTime} (next coming time today).`
-            : `Updated schedule on ${editingAccountLabel || "account"} to ${modalDate} ${updatedTime}.`
-        );
-      } else {
-        const accountUrlMap = new Map<string, string>();
-        if (usePerAccountFiles) {
-          for (const acc of chosenAccounts) {
-            const customFile = perAccountFiles[acc.id];
-            if (customFile) {
-              const uploadedUrl = await uploadMediaFile(
-                user.id,
-                modalDate,
-                customFile,
-                `${acc.platform.toLowerCase()}-${acc.id.slice(0, 6)}`
-              );
-              accountUrlMap.set(acc.id, uploadedUrl);
-            }
-          }
-        }
-
-        let anyAdjusted = false;
-        let scheduledTimeUsed = time;
-        let scheduledCount = 0;
-
-        for (const acc of chosenAccounts) {
-          const mediaUrlForAccount = accountUrlMap.get(acc.id) || defaultUrl;
-          if (!mediaUrlForAccount) {
-            throw new Error(
-              `Please select a file for ${acc.account_name || acc.platform} or upload a default file.`
-            );
-          }
-
-          const customCaption = usePerAccountCaptions
-            ? (perAccountCaptions[acc.id] ?? "").trim()
-            : "";
-          const finalCaption = customCaption || caption;
-
-          const res = await fetch("/api/calendar/posts", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              scheduled_date: modalDate,
-              scheduled_time: time.length === 5 ? `${time}:00` : time,
-              timezone,
-              media_url: mediaUrlForAccount,
-              caption: finalCaption,
-              account_id: acc.id,
-              platform: acc.platform.toLowerCase(),
-            }),
-          });
-          const json = await res.json().catch(() => ({}));
-          if (!res.ok) {
-            throw new Error(
-              json.error || `Failed to schedule on ${acc.platform}`
-            );
-          }
-          scheduledCount += 1;
-          if (json.adjustedFromPastTime) {
-            anyAdjusted = true;
-            if (json.post?.scheduled_time) {
-              scheduledTimeUsed = String(json.post.scheduled_time).slice(0, 5);
-            }
-          }
-        }
-
-        if (anyAdjusted) {
-          setNotice(
-            `Selected time had already passed for today—scheduled once for the next coming time (${scheduledTimeUsed}) on ${modalDate}.`
-          );
-        } else {
-          setNotice(
-            `Scheduled once for ${modalDate} at ${time} (${scheduledCount} item${scheduledCount > 1 ? "s" : ""}).`
-          );
-        }
-      }
-
-      setModalDate(null);
-      setEditingPostId(null);
-      setEditingAccountLabel(null);
-      setFile(null);
-      setReusedMediaUrl(null);
-      setPerAccountFiles({});
-      setUsePerAccountFiles(false);
-      setCaption("");
-      setPerAccountCaptions({});
-      setUsePerAccountCaptions(false);
-      setTime("09:00");
-      await load();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Save failed");
-    } finally {
-      setSaving(false);
-    }
-  }
-
   return (
     <AppShell>
       <div className="mx-auto w-full w-full px-4 py-8 sm:px-6 sm:py-10 lg:px-8">
@@ -770,7 +466,7 @@ export default function CalendarPage() {
           </div>
         )}
 
-        {error && !modalDate && (
+        {error && !modal && (
           <p className="mt-5 text-sm text-red-400">{error}</p>
         )}
 
@@ -1222,367 +918,25 @@ export default function CalendarPage() {
         )}
       </div>
 
-      {modalDate && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs">
-          <div
-            className="max-h-[90vh] w-full max-w-xl space-y-5 overflow-y-auto rounded-2xl border p-6 shadow-2xl"
-            style={{
-              backgroundColor: "#15151c",
-              borderColor: "#2f2f3d",
-              color: "#f4f4f6",
-            }}
-          >
-            <div className="border-b border-zinc-800 pb-3">
-              <h2 className="text-xl font-semibold">
-                {editingPostId
-                  ? `Reschedule · ${editingAccountLabel || "Post"}`
-                  : `Schedule post · ${modalDate}`}
-              </h2>
-              <p className="mt-1 text-xs text-zinc-400">
-                {editingPostId
-                  ? "Updates this post's time/schedule on the same account without creating a duplicate."
-                  : "Scheduled time applies to each selected account; multiple posts can be scheduled for the same account."}
-              </p>
-            </div>
-
-            {error && (
-              <p className="rounded-lg border border-red-500/40 bg-red-950/50 px-3 py-2 text-xs text-red-300">
-                {error}
-              </p>
-            )}
-
-            <div className="space-y-4">
-              <div>
-                <label className="block text-sm font-medium">Time (24h)</label>
-                <div className="mt-2">
-                  <TimePicker24 value={time} onChange={setTime} />
-                </div>
-                {isSelectedTimePastToday && (
-                  <p className="mt-2 text-xs text-amber-300">
-                    This time has already passed today—saving will automatically
-                    set the next coming time today.
-                  </p>
-                )}
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium">
-                  Default media
-                </label>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="image/*,video/*"
-                  className="hidden"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0] || null;
-                    setFile(f);
-                    if (f) setReusedMediaUrl(null);
-                  }}
-                />
-                <div
-                  onClick={() => fileInputRef.current?.click()}
-                  onDragOver={(e) => e.preventDefault()}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    const dropped = e.dataTransfer.files?.[0];
-                    if (dropped) {
-                      setFile(dropped);
-                      setReusedMediaUrl(null);
-                    }
-                  }}
-                  className="mt-2 flex cursor-pointer items-center justify-between gap-4 rounded-xl border border-dashed px-4 py-3.5 transition hover:border-violet-400"
-                  style={{
-                    backgroundColor: "#0d0d12",
-                    borderColor:
-                      file || reusedMediaUrl ? "#7c3aed" : "#383847",
-                  }}
-                >
-                  <div className="min-w-0 flex-1">
-                    {file ? (
-                      <>
-                        <p className="truncate text-sm font-medium text-white">
-                          {file.name}
-                        </p>
-                        <p className="mt-0.5 text-xs text-zinc-400">
-                          {(file.size / (1024 * 1024)).toFixed(2)} MB · Click to
-                          replace
-                        </p>
-                      </>
-                    ) : reusedMediaUrl ? (
-                      <>
-                        <p className="truncate text-sm font-medium text-violet-200">
-                          Using existing media
-                        </p>
-                        <p className="mt-0.5 text-xs text-zinc-400">
-                          Click to upload a different file
-                        </p>
-                      </>
-                    ) : (
-                      <>
-                        <p className="text-sm font-medium text-zinc-200">
-                          Click to upload or drag &amp; drop
-                        </p>
-                        <p className="mt-0.5 text-xs text-zinc-400">
-                          Supports images and videos
-                        </p>
-                      </>
-                    )}
-                  </div>
-                  <span
-                    className="shrink-0 rounded-lg border px-3 py-1.5 text-xs font-medium"
-                    style={{
-                      backgroundColor: "#1f1f29",
-                      borderColor: "#383847",
-                      color: "#c4b5fd",
-                    }}
-                  >
-                    {file || reusedMediaUrl ? "Change" : "Choose file"}
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            {!editingPostId && (
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-medium">
-                    Accounts ({selectedAccountIds.length} selected)
-                  </span>
-                  {accounts.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={toggleSelectAll}
-                      className="rounded-md border px-2.5 py-1 text-xs font-medium"
-                      style={{
-                        backgroundColor: "#1f1f29",
-                        borderColor: "#383847",
-                        color: "#c4b5fd",
-                      }}
-                    >
-                      {allSelected ? "Deselect all" : "Select all"}
-                    </button>
-                  )}
-                </div>
-
-                <div
-                  className="grid max-h-48 grid-cols-1 gap-2 overflow-y-auto rounded-xl border p-3 sm:grid-cols-2"
-                  style={{
-                    backgroundColor: "#0d0d12",
-                    borderColor: "#282834",
-                  }}
-                >
-                  {accounts.length === 0 ? (
-                    <p className="col-span-2 text-xs text-zinc-400">
-                      No accounts available (X is excluded).
-                    </p>
-                  ) : (
-                    accounts.map((acc) => {
-                      const checked = selectedAccountIds.includes(acc.id);
-                      return (
-                        <label
-                          key={acc.id}
-                          className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-3 py-2 text-sm transition"
-                          style={{
-                            backgroundColor: checked ? "#1d1b2e" : "#14141c",
-                            borderColor: checked ? "#7c3aed" : "#262632",
-                          }}
-                        >
-                          <span className="flex min-w-0 items-center gap-2">
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() => toggleAccount(acc.id)}
-                              className="h-4 w-4 shrink-0 accent-violet-500"
-                            />
-                            <span className="truncate text-xs font-medium">
-                              {acc.account_name || acc.id}
-                            </span>
-                          </span>
-                          <span className="shrink-0 rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-zinc-300">
-                            {acc.platform}
-                          </span>
-                        </label>
-                      );
-                    })
-                  )}
-                </div>
-
-                <Link
-                  href="/accounts"
-                  className="inline-block text-xs"
-                  style={{ color: "#a78bfa" }}
-                >
-                  Connect another account →
-                </Link>
-              </div>
-            )}
-
-            {!editingPostId && chosenAccounts.length > 0 && (
-              <div className="rounded-xl border border-zinc-800 bg-[#0d0d12] p-3.5">
-                <label className="flex cursor-pointer items-center justify-between gap-2 text-xs font-medium text-zinc-200">
-                  <span>Different media file per selected account</span>
-                  <input
-                    type="checkbox"
-                    checked={usePerAccountFiles}
-                    onChange={(e) => setUsePerAccountFiles(e.target.checked)}
-                    className="h-4 w-4 accent-violet-500"
-                  />
-                </label>
-
-                {usePerAccountFiles && (
-                  <div className="mt-3 space-y-2.5 border-t border-zinc-800 pt-3">
-                    {chosenAccounts.map((acc) => {
-                      const customFile = perAccountFiles[acc.id] || null;
-                      return (
-                        <div
-                          key={acc.id}
-                          className="flex items-center justify-between gap-3 rounded-lg border border-zinc-800 bg-[#14141c] px-3 py-2.5"
-                        >
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate text-xs font-medium text-white">
-                              {acc.account_name || acc.id}{" "}
-                              <span className="uppercase text-violet-300">
-                                ({acc.platform})
-                              </span>
-                            </p>
-                            <p className="truncate text-[11px] text-zinc-400">
-                              {customFile
-                                ? customFile.name
-                                : "Using default media"}
-                            </p>
-                          </div>
-
-                          <input
-                            ref={(el) => {
-                              accountFileInputRefs.current[acc.id] = el;
-                            }}
-                            type="file"
-                            accept="image/*,video/*"
-                            className="hidden"
-                            onChange={(e) => {
-                              const picked = e.target.files?.[0] || null;
-                              setPerAccountFiles((prev) => ({
-                                ...prev,
-                                [acc.id]: picked,
-                              }));
-                            }}
-                          />
-                          <button
-                            type="button"
-                            onClick={() =>
-                              accountFileInputRefs.current[acc.id]?.click()
-                            }
-                            className="shrink-0 rounded border border-zinc-700 bg-zinc-800 px-2.5 py-1 text-[11px] font-medium text-zinc-200 hover:border-violet-400"
-                          >
-                            {customFile ? "Change" : "Select file"}
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            )}
-
-            <div className="space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <label className="text-sm font-medium">
-                  Default caption / description
-                </label>
-                {!editingPostId && chosenAccounts.length > 0 && (
-                  <label className="flex cursor-pointer items-center gap-2 text-xs text-violet-300">
-                    <input
-                      type="checkbox"
-                      checked={usePerAccountCaptions}
-                      onChange={(e) =>
-                        setUsePerAccountCaptions(e.target.checked)
-                      }
-                      className="h-3.5 w-3.5 accent-violet-500"
-                    />
-                    <span>Different caption per account</span>
-                  </label>
-                )}
-              </div>
-
-              <textarea
-                value={caption}
-                onChange={(e) => setCaption(e.target.value)}
-                placeholder="Write caption or description..."
-                className="min-h-20 w-full rounded-lg border p-3 text-sm"
-                style={{
-                  backgroundColor: "#0d0d12",
-                  borderColor: "#2e2e38",
-                  color: "#f4f4f6",
-                }}
-              />
-
-              {!editingPostId &&
-                usePerAccountCaptions &&
-                chosenAccounts.length > 0 && (
-                  <div className="space-y-3 rounded-xl border border-zinc-800 bg-[#0d0d12] p-3.5">
-                    {chosenAccounts.map((acc) => (
-                      <div key={acc.id} className="space-y-1.5">
-                        <label className="block text-xs font-medium text-zinc-200">
-                          {acc.account_name || acc.id}{" "}
-                          <span className="uppercase text-violet-300">
-                            ({acc.platform})
-                          </span>
-                        </label>
-                        <textarea
-                          value={perAccountCaptions[acc.id] ?? ""}
-                          onChange={(e) =>
-                            setPerAccountCaptions((prev) => ({
-                              ...prev,
-                              [acc.id]: e.target.value,
-                            }))
-                          }
-                          placeholder="Leave blank to use default caption..."
-                          className="min-h-16 w-full rounded-lg border p-2.5 text-xs"
-                          style={{
-                            backgroundColor: "#14141c",
-                            borderColor: "#2c2c38",
-                            color: "#f4f4f6",
-                          }}
-                        />
-                      </div>
-                    ))}
-                  </div>
-                )}
-            </div>
-
-            <div className="flex justify-end gap-3 border-t border-zinc-800 pt-4">
-              <button
-                type="button"
-                onClick={() => {
-                  setModalDate(null);
-                  setEditingPostId(null);
-                  setEditingAccountLabel(null);
-                }}
-                className="rounded-xl border px-4 py-2 text-sm"
-                style={{
-                  backgroundColor: "#1d1d26",
-                  borderColor: "#343442",
-                  color: "#f4f4f6",
-                }}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={!canSubmit}
-                onClick={submitPost}
-                className="rounded-xl bg-[#7C5CFF] px-4 py-2 text-sm font-bold text-white transition hover:bg-[#6A48F5] disabled:opacity-40"
-              >
-                {saving
-                  ? "Saving…"
-                  : editingPostId
-                    ? "Update schedule"
-                    : `Schedule${selectedAccountIds.length > 1 ? ` (${selectedAccountIds.length})` : ""}`}
-              </button>
-            </div>
-          </div>
-        </div>
+      {modal && (
+        <ScheduleModal
+          key={`${modal.date}-${modal.post?.id ?? "new"}`}
+          date={modal.date}
+          post={modal.post}
+          initialTime={modal.initialTime}
+          todayKey={todayKey}
+          timezone={timezone}
+          accounts={accounts}
+          existingPosts={posts}
+          onClose={() => setModal(null)}
+          onChanged={() => {
+            void load();
+          }}
+          onSaved={(message) => {
+            setError("");
+            setNotice(message);
+          }}
+        />
       )}
     </AppShell>
   );
