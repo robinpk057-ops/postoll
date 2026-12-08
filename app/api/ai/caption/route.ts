@@ -59,7 +59,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const model = process.env.GEMINI_PLAN_MODEL || "gemini-2.5-flash";
+    const model = process.env.GEMINI_PLAN_MODEL || "gemini-3.8-flash";
     const creditCost = CREDIT_COSTS.caption;
     const debitRef = `ai-caption:${user.id}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
 
@@ -98,7 +98,7 @@ Respond with ONLY valid JSON:
         const geminiData = await geminiRes.json().catch(() => ({}));
 
         if (!geminiRes.ok) {
-          console.error("Gemini error:", geminiData);
+          console.error("Gemini error:", geminiRes.status, model, JSON.stringify(geminiData?.error ?? geminiData).slice(0, 500));
           return {
             success: false as const,
             error: "AI caption generation failed",

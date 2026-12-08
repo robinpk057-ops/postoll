@@ -983,7 +983,7 @@ export default function SchedulePage() {
               ================================================= */}
 
           <div
-            className="flex justify-between border-t pt-6"
+            className="flex flex-col-reverse gap-3 border-t pt-6 sm:flex-row sm:items-center sm:justify-between"
             style={{
               borderColor:
                 "var(--border)",
@@ -995,7 +995,7 @@ export default function SchedulePage() {
               onClick={() =>
                 router.back()
               }
-              className="rounded-xl border px-6 py-3 transition hover:bg-white/5"
+              className="w-full rounded-xl border px-6 py-3 transition hover:bg-white/5 sm:w-auto"
               style={{
                 borderColor:
                   "var(--border)",
@@ -1014,7 +1014,7 @@ export default function SchedulePage() {
                   .length === 0
               }
               onClick={continueNext}
-              className="rounded-xl px-6 py-3 font-semibold transition disabled:opacity-40"
+              className="w-full rounded-xl px-6 py-3 font-semibold transition disabled:opacity-40 sm:w-auto"
               style={{
                 background:
                   "var(--foreground)",

@@ -530,7 +530,7 @@ export default function VideoSettingsPage(){
 
 
 
-          <div className="flex justify-between border-t pt-6">
+          <div className="flex flex-col-reverse gap-3 border-t pt-6 sm:flex-row sm:items-center sm:justify-between">
 
 
             <button
@@ -539,7 +539,7 @@ export default function VideoSettingsPage(){
                 router.back()
               }
 
-              className="rounded-xl border px-6 py-3"
+              className="w-full rounded-xl border px-6 py-3 sm:w-auto"
 
             >
               ← Back
@@ -560,7 +560,7 @@ export default function VideoSettingsPage(){
               }
 
 
-              className="rounded-xl px-6 py-3 font-semibold disabled:opacity-40"
+              className="w-full rounded-xl px-6 py-3 font-semibold disabled:opacity-40 sm:w-auto"
 
 
               style={{

@@ -382,11 +382,11 @@ export default function WorkflowAccountsPage() {
           </div>
 
           {/* Footer Navigation */}
-          <div className="flex items-center justify-between border-t border-zinc-800/80 pt-6">
+          <div className="flex flex-col-reverse gap-3 border-t border-zinc-800/80 pt-6 sm:flex-row sm:items-center sm:justify-between">
             <button
               type="button"
               onClick={() => router.back()}
-              className="rounded-xl border border-zinc-800 bg-zinc-900/70 px-5 py-2.5 text-sm font-medium text-zinc-300 transition hover:border-zinc-700 hover:bg-zinc-900 hover:text-white"
+              className="w-full rounded-xl border border-zinc-800 bg-zinc-900/70 px-5 py-2.5 text-center text-sm font-medium sm:w-auto text-zinc-300 transition hover:border-zinc-700 hover:bg-zinc-900 hover:text-white"
             >
               Back
             </button>
@@ -394,7 +394,7 @@ export default function WorkflowAccountsPage() {
             <button
               type="submit"
               disabled={selectedAccounts.length === 0}
-              className="rounded-xl bg-white px-6 py-2.5 text-sm font-semibold text-zinc-950 shadow-sm transition hover:bg-zinc-200 disabled:cursor-not-allowed disabled:opacity-40"
+              className="w-full rounded-xl bg-white px-6 py-2.5 text-sm font-semibold text-zinc-950 sm:w-auto shadow-sm transition hover:bg-zinc-200 disabled:cursor-not-allowed disabled:opacity-40"
             >
               {workflow.source === "user_uploaded" ? "Continue to Review \u2192" : "Continue to Approval \u2192"}
             </button>

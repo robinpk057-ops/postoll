@@ -86,7 +86,7 @@ export default function ApprovalPage() {
               color: "#a78bfa",
             }}
           >
-            âœ¦ Workflow Builder
+            ✦ Workflow Builder
           </p>
 
           <h1 className="mt-2 text-3xl font-bold tracking-tight sm:text-4xl">
@@ -167,7 +167,7 @@ export default function ApprovalPage() {
               >
                 <span className="flex items-center justify-center gap-2">
                   {workflow.requireApproval && (
-                    <span>âœ“</span>
+                    <span>✓</span>
                   )}
                   Yes
                 </span>
@@ -198,7 +198,7 @@ export default function ApprovalPage() {
               >
                 <span className="flex items-center justify-center gap-2">
                   {!workflow.requireApproval && (
-                    <span>âœ“</span>
+                    <span>✓</span>
                   )}
                   No
                 </span>
@@ -307,7 +307,7 @@ export default function ApprovalPage() {
                                   : "transparent",
                             }}
                           >
-                            âœ“
+                            ✓
                           </div>
 
                         </div>
@@ -362,7 +362,7 @@ export default function ApprovalPage() {
 
               <div className="flex gap-3">
                 <span className="shrink-0">
-                  âœ“
+                  ✓
                 </span>
                 <span>
                   Open your Postoll dashboard.
@@ -371,7 +371,7 @@ export default function ApprovalPage() {
 
               <div className="flex gap-3">
                 <span className="shrink-0">
-                  âœ“
+                  ✓
                 </span>
                 <span>
                   Preview the generated post or reel.
@@ -380,7 +380,7 @@ export default function ApprovalPage() {
 
               <div className="flex gap-3">
                 <span className="shrink-0">
-                  âœ“
+                  ✓
                 </span>
                 <span>
                   Edit or regenerate content when available.
@@ -389,7 +389,7 @@ export default function ApprovalPage() {
 
               <div className="flex gap-3">
                 <span className="shrink-0">
-                  âœ“
+                  ✓
                 </span>
                 <span>
                   Approve and publish the content.
@@ -398,7 +398,7 @@ export default function ApprovalPage() {
 
               <div className="flex gap-3 sm:col-span-2">
                 <span className="shrink-0">
-                  âœ“
+                  ✓
                 </span>
                 <span>
                   If no action is required, Postoll can
@@ -427,7 +427,7 @@ export default function ApprovalPage() {
               }
               className="w-full rounded-xl border px-6 py-3 font-medium transition hover:opacity-80 sm:w-auto"
             >
-              â† Back
+              ← Back
             </button>
 
             <button
@@ -443,7 +443,7 @@ export default function ApprovalPage() {
                   "var(--background)",
               }}
             >
-              Continue â†’
+              Continue →
             </button>
 
           </div>
