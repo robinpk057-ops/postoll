@@ -169,8 +169,13 @@ export default function Header({
 
         <div className="min-w-0">
           <p className="truncate text-base font-extrabold tracking-tight text-white sm:text-xl">
-            {getGreeting()}
-            {profile?.fullName ? `, ${profile.fullName.split(" ")[0]}` : ""}
+            <span className="hidden sm:inline">
+              {getGreeting()}
+              {profile?.fullName ? `, ${profile.fullName.split(" ")[0]}` : ""}
+            </span>
+            <span className="sm:hidden">
+              Hi{profile?.fullName ? `, ${profile.fullName.split(" ")[0]}` : ""}
+            </span>
           </p>
           <p className="hidden text-xs font-medium text-[var(--muted-foreground)] sm:block">
             AI Creative Studio · Workflows, Reels &amp; Publishing
@@ -191,7 +196,7 @@ export default function Header({
 
         <Link
           href="/upgrade"
-          className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/40 bg-gradient-to-r from-amber-500/20 via-[#7C5CFF]/25 to-pink-500/20 px-4 py-2 text-sm font-extrabold text-amber-200 shadow-sm transition hover:border-amber-300/70 hover:text-white"
+          className="hidden items-center gap-1.5 rounded-full border border-amber-400/40 bg-gradient-to-r from-amber-500/20 via-[#7C5CFF]/25 to-pink-500/20 px-4 py-2 text-sm font-extrabold text-amber-200 shadow-sm transition hover:border-amber-300/70 hover:text-white sm:inline-flex"
         >
           <span>⚡</span>
           <span>Upgrade</span>
@@ -199,9 +204,11 @@ export default function Header({
 
         <Link
           href="/create"
-          className="inline-flex items-center gap-1.5 rounded-full bg-[#7C5CFF] px-5 py-2.5 text-sm font-extrabold text-white shadow-md transition hover:bg-[#6A48F5]"
+          aria-label="Create"
+          className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#7C5CFF] text-xl font-extrabold text-white shadow-md transition hover:bg-[#6A48F5] sm:h-auto sm:w-auto sm:gap-1.5 sm:px-5 sm:py-2.5 sm:text-sm"
         >
-          <span>+ Create</span>
+          <span className="sm:hidden">+</span>
+          <span className="hidden sm:inline">+ Create</span>
         </Link>
 
         <NotificationBell />
@@ -209,7 +216,7 @@ export default function Header({
         <button
           type="button"
           onClick={toggleTheme}
-          className="flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] text-lg transition hover:border-[var(--border-hover)] hover:bg-[var(--surface-hover)]"
+          className="hidden h-11 w-11 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] text-lg transition hover:border-[var(--border-hover)] hover:bg-[var(--surface-hover)] sm:flex"
           aria-label="Toggle theme"
           title="Toggle theme"
         >
@@ -220,7 +227,7 @@ export default function Header({
           <button
             type="button"
             onClick={() => setProfileOpen((open) => !open)}
-            className="flex items-center gap-2.5 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 transition hover:border-[var(--border-hover)] hover:bg-[var(--surface-hover)]"
+            className="flex items-center gap-2.5 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-1 transition sm:px-2.5 sm:py-1.5 hover:border-[var(--border-hover)] hover:bg-[var(--surface-hover)]"
             aria-label="Open profile menu"
             aria-expanded={profileOpen}
           >
@@ -283,6 +290,29 @@ export default function Header({
               </div>
 
               <div className="p-2">
+                {/* Phone only: these two are hidden from the top bar to save space. */}
+                <div className="mb-1 border-b border-[var(--border)] pb-1 sm:hidden">
+                  <Link
+                    href="/upgrade"
+                    onClick={() => setProfileOpen(false)}
+                    className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm text-amber-200 transition hover:bg-amber-500/10"
+                  >
+                    <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-500/15 text-base">
+                      ⚡
+                    </span>
+                    <span className="font-bold">Upgrade plan</span>
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={toggleTheme}
+                    className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm text-neutral-200 transition hover:bg-[var(--surface-hover)]"
+                  >
+                    <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--surface)] text-base">
+                      {darkMode ? "☀" : "☾"}
+                    </span>
+                    <span className="font-bold">{darkMode ? "Light mode" : "Dark mode"}</span>
+                  </button>
+                </div>
                 {profile?.isAdmin && (
                   <button
                     type="button"
