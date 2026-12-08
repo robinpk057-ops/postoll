@@ -14,7 +14,7 @@ export async function generateScheduledCaption(params: {
   const idea = params.idea.trim();
   if (!apiKey || idea.length < 3) return null;
 
-  const model = process.env.GEMINI_PLAN_MODEL || "gemini-2.5-flash";
+  const model = process.env.GEMINI_PLAN_MODEL || "gemini-3.8-flash";
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), params.timeoutMs ?? 10_000);
 
@@ -37,7 +37,7 @@ export async function generateScheduledCaption(params: {
     );
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      console.error("[auto-caption] Gemini error", res.status);
+      console.error("[auto-caption] Gemini error", res.status, model, JSON.stringify(data?.error ?? data).slice(0, 300));
       return null;
     }
     const parts = data?.candidates?.[0]?.content?.parts;
