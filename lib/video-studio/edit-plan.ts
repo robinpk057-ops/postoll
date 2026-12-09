@@ -24,7 +24,7 @@ export interface EditClip {
 export const clipDur = (c: EditClip): number => (c.outSec - c.inSec) / (c.speed && c.speed > 0 ? c.speed : 1);
 
 export type TransitionKind =
-  | "fade" | "smoothleft" | "smoothright" | "wipeleft" | "wiperight" | "dissolve" | "fadeblack"
+  | "cut" | "fade" | "smoothleft" | "smoothright" | "wipeleft" | "wiperight" | "dissolve" | "fadeblack"
   | "slideleft" | "slideright" | "slideup" | "circleopen" | "pixelize" | "hblur" | "fadewhite";
 
 export interface EditTransition {
@@ -119,6 +119,7 @@ export function validatePlan(p: EditPlan): string[] {
   tr.forEach((t, i) => {
     const a = p.clips[i] ? clipDur(p.clips[i]) : 0;
     const b = p.clips[i + 1] ? clipDur(p.clips[i + 1]) : 0;
+    if (t.kind === "cut") return;
     if (t.seconds <= 0 || t.seconds >= Math.min(a, b)) errs.push(`transition ${i}: must be shorter than both clips`);
   });
   if (p.width <= 0 || p.height <= 0 || p.fps <= 0) errs.push("bad size or fps");
@@ -155,7 +156,7 @@ export function resolvedTransitions(p: EditPlan): EditTransition[] {
 export function totalDuration(p: EditPlan): number {
   const tr = resolvedTransitions(p);
   const sum = p.clips.reduce((a, c) => a + clipDur(c), 0);
-  return Number((sum - tr.reduce((a, t) => a + t.seconds, 0)).toFixed(3));
+  return Number((sum - tr.reduce((a, t) => a + (t.kind === "cut" ? 0 : t.seconds), 0)).toFixed(3));
 }
 
 const assTime = (s: number): string =>
@@ -250,19 +251,34 @@ export function buildFfmpegArgs(
   });
 
   const tr = resolvedTransitions(p);
-  let cur = "v0";
-  let t = durs[0];
-  tr.forEach((x, i) => {
+  // Hard cuts are joined with a plain concat; only real transitions use xfade. Fewer xfade steps is
+  // both faster and far more reliable across ffmpeg versions.
+  const groups: number[][] = [[0]];
+  tr.forEach((x, i) => { if (x.kind === "cut") groups[groups.length - 1].push(i + 1); else groups.push([i + 1]); });
+  const gv: string[] = [];
+  const ga: string[] = [];
+  const gd: number[] = [];
+  groups.forEach((g, gi) => {
+    gd.push(g.reduce((a, i) => a + durs[i], 0));
+    if (g.length === 1) { gv.push(`v${g[0]}`); ga.push(`a${g[0]}`); return; }
+    vf.push(`${g.map((i) => `[v${i}]`).join("")}concat=n=${g.length}:v=1:a=0[gv${gi}]`);
+    af.push(`${g.map((i) => `[a${i}]`).join("")}concat=n=${g.length}:v=0:a=1[ga${gi}]`);
+    gv.push(`gv${gi}`); ga.push(`ga${gi}`);
+  });
+  const gtr = tr.filter((x) => x.kind !== "cut");
+  let cur = gv[0];
+  let t = gd[0];
+  gtr.forEach((x, i) => {
     const off = t - x.seconds;
-    vf.push(`[${cur}][v${i + 1}]xfade=transition=${x.kind}:duration=${f(x.seconds)}:offset=${f(off)}[x${i + 1}]`);
+    vf.push(`[${cur}][${gv[i + 1]}]xfade=transition=${x.kind}:duration=${f(x.seconds)}:offset=${f(off)}[x${i + 1}]`);
     cur = `x${i + 1}`;
-    t = off + durs[i + 1];
+    t = off + gd[i + 1];
   });
   const total = totalDuration(p);
 
-  let acur = "a0";
-  tr.forEach((x, i) => {
-    af.push(`[${acur}][a${i + 1}]acrossfade=d=${f(x.seconds)}[ax${i + 1}]`);
+  let acur = ga[0];
+  gtr.forEach((x, i) => {
+    af.push(`[${acur}][${ga[i + 1]}]acrossfade=d=${f(x.seconds)}[ax${i + 1}]`);
     acur = `ax${i + 1}`;
   });
 
@@ -319,7 +335,7 @@ export function buildFfmpegArgs(
 
   args.push(
     "-filter_complex", [...vf, ...af].join(";"),
-    "-map", "[vout]", "-map", "[aout]",
+    "-map", "[vout]", "-map", "[aout]", "-t", f(total),
     "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
     "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", io.outPath,
   );

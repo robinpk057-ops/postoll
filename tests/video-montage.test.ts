@@ -44,9 +44,9 @@ describe("montage edit", () => {
   it("uses almost-hard cuts inside one shot and styled transitions between scenes", () => {
     const plan = buildBasicEditPlan(shots, { stylePack: "food", cutaways: cut, seed: "job-1" })!;
     const tr = plan.transitions!;
-    expect(tr.some((t) => t.seconds <= 0.05)).toBe(true);
-    expect(tr.some((t) => t.kind !== "fade")).toBe(true);
-    expect(tr.every((t) => t.seconds > 0)).toBe(true);
+    expect(tr.some((t) => t.kind === "cut" && t.seconds === 0)).toBe(true);
+    expect(tr.some((t) => t.kind !== "fade" && t.kind !== "cut")).toBe(true);
+    expect(tr.filter((t) => t.kind !== "cut").every((t) => t.seconds > 0)).toBe(true);
   });
   it("places the headline where its shot starts", () => {
     const plan = buildBasicEditPlan(shots, { stylePack: "food", seed: "s", script: { shots: [{}, {}, { overlayText: "Fresh Chai" }] } })!;
@@ -135,6 +135,12 @@ describe("beat-matched edit", () => {
     const plan = mk();
     expect(plan.sfx!.some((e) => e.kind === "whoosh")).toBe(true);
     expect(plan.transitions!.some((t) => t.kind === "fadewhite")).toBe(true);
+  });
+  it("uses plain hard cuts inside a shot, so only scene changes need the fragile transition filter", () => {
+    const plan = mk();
+    const real = plan.transitions!.filter((t) => t.kind !== "cut").length;
+    expect(real).toBeLessThanOrEqual(6);
+    expect(plan.transitions!.filter((t) => t.kind === "cut").length).toBeGreaterThan(10);
   });
   it("is repeatable and differs between videos", () => {
     expect(mk("j1")).toEqual(mk("j1"));

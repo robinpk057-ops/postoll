@@ -105,9 +105,9 @@ export function buildMontage(ordered: PlanShot[], recipe: EditRecipe, cutaways: 
       const next = items[i + 1];
       const shorter = Math.min(dur, next.clip.outSec - next.clip.inSec);
       // A cut inside the same shot is almost a hard jump cut; a change of scene gets a styled transition.
-      const want = next.sameSourceAsPrev ? 0.05 : between(recipe.transitionSec);
-      const secs = Number(Math.max(0.04, Math.min(want, shorter * 0.35)).toFixed(3));
-      const kind = next.sameSourceAsPrev ? "fade" : recipe.transitions[Math.floor(rnd() * recipe.transitions.length)];
+      const want = between(recipe.transitionSec);
+      const secs = next.sameSourceAsPrev ? 0 : Number(Math.max(0.04, Math.min(want, shorter * 0.35)).toFixed(3));
+      const kind = next.sameSourceAsPrev ? "cut" : recipe.transitions[Math.floor(rnd() * recipe.transitions.length)];
       transitions.push({ kind, seconds: secs });
       t += dur - secs;
     }
@@ -170,13 +170,13 @@ export function buildBeatMontage(
     const next = cuts[i + 1];
     const sameShot = next.seg === c.seg;
     const strong = beatCount % 4 === 0;
-    let kind: EditTransition["kind"] = "fade";
-    let secs = 0.04;
+    let kind: EditTransition["kind"] = "cut";
+    let secs = 0;
     if (!sameShot) {
       kind = recipe.flash && strong ? "fadewhite" : recipe.transitions[Math.floor(rnd() * recipe.transitions.length)];
       secs = Math.min(beat * 0.5, recipe.transitionSec[0] + (recipe.transitionSec[1] - recipe.transitionSec[0]) * rnd());
     }
-    secs = Number(Math.max(0.04, Math.min(secs, c.beats * beat * 0.45)).toFixed(3));
+    secs = kind === "cut" ? 0 : Number(Math.max(0.06, Math.min(secs, c.beats * beat * 0.45)).toFixed(3));
     trans.push({ kind, seconds: secs });
     if (!sameShot) sfx.push({ atSec: Number(Math.max(0, bound[i] - secs - 0.06).toFixed(3)), kind: "whoosh" });
     if (!sameShot && recipe.flash && strong) sfx.push({ atSec: Number(bound[i].toFixed(3)), kind: "thump" });

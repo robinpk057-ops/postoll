@@ -107,4 +107,14 @@ describe("headlines and zoom", () => {
     const k = args.indexOf("p.jpg");
     expect(args.slice(k - 7, k + 1)).toEqual(["-loop", "1", "-framerate", "30", "-t", "4", "-i", "p.jpg"]);
   });
+  it("joins hard cuts with concat and only uses xfade for real transitions", () => {
+    const clips = [0, 1, 2, 3, 4].map((i) => ({ path: `c${i}.mp4`, inSec: 0, outSec: 2, hasAudio: false }));
+    const p: EditPlan = { width: 1080, height: 1920, fps: 30, clips, transitions: [{ kind: "cut", seconds: 0 }, { kind: "cut", seconds: 0 }, { kind: "slideleft", seconds: 0.2 }, { kind: "cut", seconds: 0 }] };
+    const { args, durationSec } = buildFfmpegArgs(p, { assPath: "a", fontsDir: "f", outPath: "o.mp4" });
+    const g = args[args.indexOf("-filter_complex") + 1];
+    expect(g.match(/xfade=/g)).toHaveLength(1);
+    expect(g).toContain("concat=n=3:v=1:a=0");
+    expect(durationSec).toBeCloseTo(10 - 0.2, 2);
+    expect(validatePlan(p)).toEqual([]);
+  });
 });
