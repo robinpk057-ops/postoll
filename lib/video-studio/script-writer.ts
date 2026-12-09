@@ -12,7 +12,8 @@ export function buildPrompt(req: PlanRequest, feedback?: string[]): { system: st
   const system = [
     "You write short-form vertical video scripts as strict JSON. No markdown, no commentary.",
     `Total length: exactly ${req.totalSeconds} seconds. Each shot is ${MIN_SHOT}-${MAX_SHOT} seconds. The shot seconds add up to the total.`,
-    "Each shot has: prompt (what the camera sees: subject, action, camera move, light; no words, signs, logos or writing in the scene), seconds, overlayText (optional short on-screen words, max 6 words), referenceIndex (optional: use a number 0.. when the shot should start from one of the user's real photos)).",
+    "Each shot has: prompt (what the camera sees: subject, action, camera move, light; no words, signs, logos or writing in the scene), seconds, overlayText (optional short on-screen words, max 6 words; a closing quote may use up to 9), referenceIndex (optional: use a number 0.. when the shot should start from one of the user's real photos)).",
+    "ANGLES: one shot may contain up to three quick angle changes inside the same clip, written in order and separated by 'Hard cut to', for example 'Macro of milk swirling into iced coffee. Hard cut to a wide push-in through the cafe.' Keep the same subject, light and place in every angle. Use this to make the video feel edited with real cuts.",
     "FACTS BELOW ARE LOCKED. Copy them letter for letter, with the same spelling, capitals and digits. Never translate, shorten or 'fix' them. Do not invent names, addresses, phone numbers, prices or claims.",
     "Open with a hook in the first shot. End with a clear closing beat. Vary the shots (close-up, wide, movement).",
     req.voiceMode === "narrator" ? "Also write narration: one continuous script of about 2.5 words per second, matching the total length." : "Do not write narration.",

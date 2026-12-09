@@ -93,7 +93,10 @@ export async function createVideoJob(deps: CreateJobDeps, input: CreateJobInput)
     };
   }
 
-  const planned = await planVideo(request, deps.planDeps);
+  // The closing card takes its own seconds, so the AI footage is planned for the rest (no paying for footage that is cut).
+  const cardSec = request.totalSeconds <= 12 ? 2 : 2.5;
+  const planRequest = endCardLines(request.facts).length ? { ...request, totalSeconds: Math.max(5, request.totalSeconds - cardSec) } : request;
+  const planned = await planVideo(planRequest, deps.planDeps);
   if (!planned.ok) return { ok: false, reason: "plan", messages: planned.messages, plan: planned };
 
   const schedule = computeSchedule(input.scheduledFor, { reviewMode: input.reviewMode });
@@ -125,7 +128,7 @@ export async function createVideoJob(deps: CreateJobDeps, input: CreateJobInput)
       theme: { accent },
       grade: pack.grade,
       // The closing card is drawn by the editor, only from what the user typed.
-      ...(endCardLines(request.facts).length ? { endCard: { lines: endCardLines(request.facts), seconds: 2.5, accent, bg: pack.endCardBg } } : {}),
+      ...(endCardLines(request.facts).length ? { endCard: { lines: endCardLines(request.facts), seconds: cardSec, accent, bg: pack.endCardBg } } : {}),
     },
     scheduled_for: input.scheduledFor.toISOString(),
     start_at: schedule.startAt.toISOString(),
