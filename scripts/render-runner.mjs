@@ -1,0 +1,65 @@
+// Render runner (runs on a GitHub Actions machine). Claims one job from the app,
+// downloads its clips, renders with ffmpeg, uploads through a signed URL and reports back.
+// It never sees database keys: only the cron secret and the app base URL.
+import { spawnSync } from "node:child_process";
+import { mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
+import { join } from "node:path";
+import { buildAss, buildFfmpegArgs } from "../lib/video-studio/edit-plan.ts";
+
+const BASE = (process.env.POSTOLL_BASE_URL || "").replace(/\/$/, "");
+const SECRET = process.env.POSTOLL_CRON_SECRET || "";
+if (!BASE || !SECRET) { console.error("POSTOLL_BASE_URL and POSTOLL_CRON_SECRET are required"); process.exit(1); }
+const auth = { Authorization: `Bearer ${SECRET}`, "Content-Type": "application/json" };
+
+async function api(path, init) {
+  const res = await fetch(`${BASE}/api/cron/video-render/${path}`, { ...init, headers: { ...auth, ...(init?.headers || {}) } });
+  const json = await res.json().catch(() => ({}));
+  return { ok: res.ok, status: res.status, json };
+}
+
+async function download(url, dest) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`download_${res.status}`);
+  writeFileSync(dest, Buffer.from(await res.arrayBuffer()));
+}
+
+const claim = await api("claim", { method: "GET" });
+if (!claim.ok) { console.error("claim failed", claim.status); process.exit(1); }
+const { job, upload } = claim.json;
+if (!job) { console.log("no render job waiting"); process.exit(0); }
+console.log(`rendering job ${job.id}`);
+
+const dir = join(process.env.RUNNER_TEMP || "/tmp", `render-${job.id}`);
+mkdirSync(dir, { recursive: true });
+
+try {
+  const plan = structuredClone(job.edit);
+  let n = 0;
+  for (const c of plan.clips) { const f = join(dir, `clip${n++}.mp4`); await download(c.path, f); c.path = f; }
+  if (plan.voice?.path) { const f = join(dir, "voice.mp3"); await download(plan.voice.path, f); plan.voice.path = f; }
+  if (plan.music?.path) { const f = join(dir, "music.mp3"); await download(plan.music.path, f); plan.music.path = f; }
+
+  const assPath = join(dir, "captions.ass");
+  writeFileSync(assPath, buildAss(plan));
+  const fontsDir = process.env.FONTS_DIR || join(process.cwd(), "assets", "fonts");
+  const outPath = join(dir, "final.mp4");
+  const build = buildFfmpegArgs(plan, { assPath, fontsDir, outPath });
+  const args = build.args ?? build;
+  const r = spawnSync("ffmpeg", args, { stdio: ["ignore", "inherit", "inherit"] });
+  if (r.status !== 0 || !existsSync(outPath)) throw new Error(`ffmpeg_exit_${r.status}`);
+
+  const form = new FormData();
+  form.append("cacheControl", "3600");
+  form.append("", new Blob([readFileSync(outPath)], { type: "video/mp4" }));
+  const up = await fetch(upload.signedUrl, { method: "PUT", body: form });
+  if (!up.ok) throw new Error(`upload_${up.status}`);
+
+  const done = await api("complete", { method: "POST", body: JSON.stringify({ jobId: job.id, worker: job.worker }) });
+  if (!done.ok) throw new Error(`complete_${done.status}`);
+  console.log(`job ${job.id} ready`);
+} catch (err) {
+  const msg = err instanceof Error ? err.message : String(err);
+  console.error("render failed:", msg);
+  await api("fail", { method: "POST", body: JSON.stringify({ jobId: job.id, worker: job.worker, error: msg }) });
+  process.exit(1);
+}

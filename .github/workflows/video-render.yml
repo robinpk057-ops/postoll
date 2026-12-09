@@ -1,0 +1,32 @@
+name: Video render
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: video-render
+  cancel-in-progress: false
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: Caption font (Poppins, open font licence)
+        run: |
+          mkdir -p assets/fonts
+          curl --fail --silent --show-error -L -o assets/fonts/Poppins-Bold.ttf \
+            https://raw.githubusercontent.com/google/fonts/main/ofl/poppins/Poppins-Bold.ttf
+      - name: Render one waiting video
+        env:
+          POSTOLL_BASE_URL: ${{ vars.POSTOLL_BASE_URL }}
+          POSTOLL_CRON_SECRET: ${{ secrets.POSTOLL_CRON_SECRET }}
+        run: node scripts/render-runner.mjs
