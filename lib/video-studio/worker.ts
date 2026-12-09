@@ -69,7 +69,12 @@ export interface WorkerDeps {
   }): Promise<{ ok: boolean; rowId?: string; message?: string }>;
   settleSpend(rowId: string, actualCostUsd: number): Promise<void>;
   refundJobCredits(job: WorkerJob, reason: string): Promise<void>;
+  /** Generates an instrumental track and stores it. Optional: jobs without it simply have no music. */
+  createMusic?(prompt: string, path: string): Promise<{ url: string; costUsd: number }>;
 }
+
+export const MUSIC_MODEL = "google/lyria-3-clip-preview";
+export const MUSIC_ESTIMATE_USD = 0.04;
 
 async function failJob(deps: WorkerDeps, job: WorkerJob, reason: string, fallback: boolean): Promise<string> {
   if (!canTransition(job.status, "failed")) return `job ${job.id}: cannot fail from ${job.status}`;
@@ -79,6 +84,31 @@ async function failJob(deps: WorkerDeps, job: WorkerJob, reason: string, fallbac
   });
   await deps.refundJobCredits(job, reason);
   return `job ${job.id}: failed (${reason})`;
+}
+
+/**
+ * One try at a background track per job. It never blocks or fails the video:
+ * if the budget guard says no or the provider fails, the video simply has no music.
+ */
+async function maybeMakeMusic(deps: WorkerDeps, job: WorkerJob): Promise<void> {
+  const plan = job.plan ?? {};
+  if (!deps.createMusic || !plan.musicPrompt || plan.music || plan.musicTried) return;
+  // Mark the try first, so a crash can never lead to a second paid request.
+  job.plan = { ...plan, musicTried: true };
+  await deps.updateJob(job.id, { plan: job.plan });
+  const spend = await deps.reserveSpend({
+    userId: job.user_id, videoId: job.id, provider: "openrouter", model: MUSIC_MODEL,
+    estimatedCostUsd: MUSIC_ESTIMATE_USD, videoCapUsd: Number(job.cost_cap_usd),
+  });
+  if (!spend.ok) return;
+  try {
+    const made = await deps.createMusic(plan.musicPrompt, `video-studio/${job.id}/music.mp3`);
+    if (spend.rowId) await deps.settleSpend(spend.rowId, made.costUsd);
+    job.plan = { ...job.plan, music: { url: made.url } };
+    await deps.updateJob(job.id, { plan: job.plan });
+  } catch {
+    if (spend.rowId) await deps.settleSpend(spend.rowId, 0);
+  }
 }
 
 export async function advanceJob(deps: WorkerDeps, job: WorkerJob): Promise<string> {
@@ -111,6 +141,8 @@ export async function advanceJob(deps: WorkerDeps, job: WorkerJob): Promise<stri
     return `job ${job.id}: qc passed, moved to rendering`;
   }
   if (status !== "generating") return `job ${job.id}: nothing for the generator in ${status}`;
+
+  await maybeMakeMusic(deps, job);
 
   const shots = await deps.listShots(job.id);
   if (!shots.length) return failJob(deps, job, "no_shots", false);

@@ -41,6 +41,8 @@ export interface WrittenScript {
   caption: string;
   shots: PlannedShot[];
   narration?: string;
+  /** Short mood for the instrumental background track, e.g. "warm upbeat acoustic". */
+  musicMood?: string;
 }
 
 export type ScriptWriter = (req: PlanRequest, feedback?: string[]) => Promise<WrittenScript>;

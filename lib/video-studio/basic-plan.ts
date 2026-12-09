@@ -17,6 +17,9 @@ export interface JobPlanExtras {
   music?: { url: string; gain?: number };
   grade?: string | null;
   endCard?: EndCard;
+  /** Request for a generated instrumental track; filled into `music` by the worker. */
+  musicPrompt?: string;
+  musicTried?: boolean;
   /** The written script; each shot may carry short on-screen headline text. */
   script?: { shots?: Array<{ overlayText?: string }> };
 }

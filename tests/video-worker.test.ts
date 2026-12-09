@@ -128,3 +128,35 @@ describe("video worker qc step", () => {
     expect(state.job.status).toBe("generating");
   });
 });
+
+describe("video worker music", () => {
+  const withMusic = { ...job, status: "generating" as const, plan: { musicPrompt: "Instrumental, warm" } };
+  it("makes one background track, settles its cost and saves it in the plan", async () => {
+    const { deps, log, state } = setup([shot(0)]);
+    deps.createMusic = async (_p, path) => ({ url: `https://store/${path}`, costUsd: 0.04 });
+    await advanceJob(deps, { ...withMusic });
+    expect((state.job.plan as { music?: { url: string } }).music?.url).toBe("https://store/video-studio/j1/music.mp3");
+    expect(log).toContain("settle r1 0.04");
+  });
+  it("does not ask for a second track once one was tried", async () => {
+    const { deps } = setup([shot(0)]);
+    let calls = 0;
+    deps.createMusic = async () => { calls++; return { url: "u", costUsd: 0.04 }; };
+    await advanceJob(deps, { ...withMusic, plan: { musicPrompt: "x", musicTried: true } });
+    expect(calls).toBe(0);
+  });
+  it("carries on without music, and settles zero, if the provider fails", async () => {
+    const { deps, log } = setup([shot(0)]);
+    deps.createMusic = async () => { throw new Error("music_500"); };
+    const msg = await advanceJob(deps, { ...withMusic });
+    expect(log).toContain("settle r1 0");
+    expect(msg).toContain("in progress");
+  });
+  it("skips music when the budget guard says no", async () => {
+    const { deps } = setup([shot(0)], { reserveOk: false });
+    let calls = 0;
+    deps.createMusic = async () => { calls++; return { url: "u", costUsd: 0.04 }; };
+    await advanceJob(deps, { ...withMusic });
+    expect(calls).toBe(0);
+  });
+});

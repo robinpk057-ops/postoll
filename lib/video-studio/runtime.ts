@@ -83,6 +83,48 @@ export function createWorkerDeps(): WorkerDeps {
       return store.getPublicUrl(path).data.publicUrl;
     },
 
+    async createMusic(prompt, path) {
+      const res = await orFetch("/chat/completions", {
+        method: "POST",
+        body: JSON.stringify({
+          model: "google/lyria-3-clip-preview", stream: true, modalities: ["text", "audio"],
+          audio: { format: "pcm16" }, messages: [{ role: "user", content: prompt }],
+        }),
+      });
+      if (!res.ok || !res.body) throw new Error(`music_${res.status}`);
+      // Audio arrives as base64 pieces inside a server-sent event stream (MP3 bytes).
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      let buf = "";
+      let cost = 0;
+      const chunks: Buffer[] = [];
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let i: number;
+        while ((i = buf.indexOf("\n")) >= 0) {
+          const line = buf.slice(0, i).trim();
+          buf = buf.slice(i + 1);
+          if (!line.startsWith("data:")) continue;
+          const d = line.slice(5).trim();
+          if (d === "[DONE]") continue;
+          try {
+            const j = JSON.parse(d) as { choices?: Array<{ delta?: { audio?: { data?: string } } }>; usage?: { cost?: number } };
+            const piece = j.choices?.[0]?.delta?.audio?.data;
+            if (piece) chunks.push(Buffer.from(piece, "base64"));
+            if (j.usage?.cost) cost += Number(j.usage.cost);
+          } catch { /* ignore partial lines */ }
+        }
+      }
+      const bytes = Buffer.concat(chunks);
+      if (bytes.length < 10_000) throw new Error("music_empty");
+      const store = db().storage.from(BUCKET);
+      const { error } = await store.upload(path, bytes, { contentType: "audio/mpeg", upsert: true });
+      if (error) throw new Error(`storage_upload: ${error.message}`);
+      return { url: store.getPublicUrl(path).data.publicUrl, costUsd: cost || 0.04 };
+    },
+
     async reserveSpend(t) {
       const r = await reserveSpend({
         userId: t.userId, videoId: t.videoId, provider: t.provider, model: t.model,

@@ -16,7 +16,8 @@ export function buildPrompt(req: PlanRequest, feedback?: string[]): { system: st
     "FACTS BELOW ARE LOCKED. Copy them letter for letter, with the same spelling, capitals and digits. Never translate, shorten or 'fix' them. Do not invent names, addresses, phone numbers, prices or claims.",
     "Open with a hook in the first shot. End with a clear closing beat. Vary the shots (close-up, wide, movement).",
     req.voiceMode === "narrator" ? "Also write narration: one continuous script of about 2.5 words per second, matching the total length." : "Do not write narration.",
-    'Return: {"title": string, "caption": string, "narration"?: string, "shots": [{"prompt": string, "seconds": number, "overlayText"?: string, "referenceIndex"?: number}]}',
+    "musicMood: 3 to 8 words describing the instrumental background music (genre, mood, tempo). No artist or song names.",
+    'Return: {"title": string, "caption": string, "musicMood": string, "narration"?: string, "shots": [{"prompt": string, "seconds": number, "overlayText"?: string, "referenceIndex"?: number}]}',
   ].join("\n");
   const user = [
     `Style: ${req.style}`,
@@ -67,6 +68,7 @@ export function parseScript(text: string, req: PlanRequest): WrittenScript {
   return {
     title: typeof raw.title === "string" ? raw.title.trim() : "",
     caption: typeof raw.caption === "string" ? raw.caption.trim() : "",
+    musicMood: typeof raw.musicMood === "string" ? raw.musicMood.replace(/[^\p{L}\p{N}\s,'-]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 100) || undefined : undefined,
     narration: req.voiceMode === "narrator" && typeof raw.narration === "string" ? raw.narration.trim() : undefined,
     shots,
   };
