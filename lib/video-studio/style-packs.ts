@@ -81,10 +81,26 @@ export function pickStylePack(style: string, idea: string): StylePack {
 
 export const isHex6 = (s: unknown): s is string => typeof s === "string" && /^[0-9a-fA-F]{6}$/.test(s);
 
-/** A user's brand colour replaces the accent, but only if it stays readable on dark backgrounds. */
+const lin = (c: number): number => {
+  const v = c / 255;
+  return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+};
+const relLuminance = (hex: string): number => {
+  const [r, g, b] = [0, 2, 4].map((i) => lin(parseInt(hex.slice(i, i + 2), 16)));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+
+/** WCAG contrast ratio between two RRGGBB colours (1 to 21). */
+export function contrastRatio(a: string, b: string): number {
+  const [hi, lo] = [relLuminance(a), relLuminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+/**
+ * A user's brand colour replaces the accent only if it is readable against the pack's dark
+ * background. Headlines are large and bold, so the large-text threshold (3:1) applies.
+ */
 export function accentFor(pack: StylePack, brandHex?: string): string {
   if (!isHex6(brandHex)) return pack.accent;
-  const [r, g, b] = [0, 2, 4].map((i) => parseInt(brandHex.slice(i, i + 2), 16));
-  const luminance = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
-  return luminance >= 0.35 ? brandHex.toUpperCase() : pack.accent;
+  return contrastRatio(brandHex, pack.endCardBg) >= 3 ? brandHex.toUpperCase() : pack.accent;
 }
