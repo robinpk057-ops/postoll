@@ -5,7 +5,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { verifyCronSecret } from "@/lib/security/cron";
 import { createVideoJob } from "@/lib/video-studio/create-job";
-import { createJobDeps } from "@/lib/video-studio/runtime-create";
+import { createJobDeps, loadBrandKit } from "@/lib/video-studio/runtime-create";
 
 export const maxDuration = 60;
 
@@ -19,6 +19,7 @@ const schema = z.object({
   facts: z.array(z.object({ kind: z.enum(["name", "address", "phone", "price", "offer", "dish", "other"]), value: z.string().min(1).max(300) })).default([]),
   scheduledFor: z.string().datetime(),
   idempotencyKey: z.string().min(8).max(120),
+  brandKitId: z.string().uuid().optional(),
 }).strict();
 
 export async function POST(req: NextRequest) {
@@ -27,12 +28,15 @@ export async function POST(req: NextRequest) {
   const p = schema.safeParse(await req.json().catch(() => null));
   if (!p.success) return NextResponse.json({ error: "bad_request", issues: p.error.issues.map((i) => i.message) }, { status: 400 });
   const b = p.data;
+  const brand = b.brandKitId ? await loadBrandKit(b.userId, b.brandKitId) : undefined;
+  if (b.brandKitId && !brand) return NextResponse.json({ error: "brand kit not found" }, { status: 404 });
   const r = await createVideoJob(createJobDeps(), {
     userId: b.userId,
     request: { idea: b.idea, style: b.style, tier: b.tier, totalSeconds: b.totalSeconds, voiceMode: b.voiceMode, facts: b.facts, referenceImages: 0 },
     referenceUrls: [],
     scheduledFor: new Date(b.scheduledFor),
     idempotencyKey: b.idempotencyKey,
+    brand: brand ?? undefined,
   });
   return NextResponse.json(r, { status: r.ok ? 200 : 422 });
 }

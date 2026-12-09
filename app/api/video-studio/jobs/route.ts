@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAuthenticatedUser } from "@/lib/api-guard";
 import { createVideoJob } from "@/lib/video-studio/create-job";
-import { createJobDeps } from "@/lib/video-studio/runtime-create";
+import { createJobDeps, loadBrandKit } from "@/lib/video-studio/runtime-create";
 
 export const maxDuration = 60;
 
@@ -24,6 +24,7 @@ const bodySchema = z
     scheduledFor: z.string().datetime(),
     idempotencyKey: z.string().trim().min(8).max(120),
     realPersonConsent: z.boolean().optional(),
+    brandKitId: z.string().uuid().optional(),
   })
   .strict();
 
@@ -53,6 +54,12 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Choose a post time in the future." }, { status: 400 });
   }
 
+  let brand: Awaited<ReturnType<typeof loadBrandKit>> | undefined;
+  if (b.brandKitId) {
+    brand = await loadBrandKit(auth.user.id, b.brandKitId);
+    if (!brand) return NextResponse.json({ error: "Brand kit not found." }, { status: 404 });
+  }
+
   const result = await createVideoJob(createJobDeps(), {
     userId: auth.user.id,
     request: {
@@ -62,6 +69,7 @@ export async function POST(req: NextRequest) {
     referenceUrls: b.referenceUrls,
     scheduledFor: when,
     idempotencyKey: b.idempotencyKey,
+    brand: brand ?? undefined,
   });
 
   if (result.ok) return NextResponse.json({ jobId: result.jobId, credits: result.credits, duplicate: result.duplicate });

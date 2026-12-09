@@ -80,3 +80,31 @@ describe("createVideoJob", () => {
     expect(d.refund).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("createVideoJob with a brand kit", () => {
+  const asset = (id: string, kind: "dish" | "exterior" | "logo", label: string | null, used = 0) => ({ id, kind, label, url: `https://store/${id}.jpg`, times_used: used, last_used_at: null });
+  const brand = {
+    facts: lockFacts([{ kind: "name", value: "Spice Garden" }, { kind: "address", value: "12 MG Road, Kochi" }]),
+    category: "food",
+    accentHex: "e11d48",
+    assets: [asset("d1", "dish", "Chicken Biryani", 2), asset("d2", "dish", "Mutton Biryani", 0), asset("e1", "exterior", null), asset("l1", "logo", null)],
+  };
+  it("uses the least used dish and the place photo as starting frames and marks them used", async () => {
+    const used: string[][] = [];
+    const d = deps({ markAssetsUsed: async (ids: string[]) => { used.push(ids); } });
+    const r = await createVideoJob(d, { ...input, request: { ...request, facts: [], referenceImages: 0 }, referenceUrls: [], brand });
+    expect(r).toMatchObject({ ok: true });
+    const [job, shots] = d.insertJob.mock.calls[0];
+    expect(shots[0].first_frame_url).toBe("https://store/d2.jpg");
+    expect(job.plan.stylePack).toBe("food");
+    expect(job.plan.theme.accent).toBe("E11D48");
+    expect(job.plan.endCard.lines).toEqual(["Spice Garden", "12 MG Road, Kochi"]);
+    expect(used).toEqual([["d2", "e1"]]);
+  });
+  it("does not mark photos used when the job could not be saved", async () => {
+    const used: string[][] = [];
+    const d = deps({ insertJob: vi.fn().mockRejectedValue(new Error("db")), markAssetsUsed: async (ids: string[]) => { used.push(ids); } });
+    await createVideoJob(d, { ...input, request: { ...request, facts: [], referenceImages: 0 }, referenceUrls: [], brand });
+    expect(used).toEqual([]);
+  });
+});

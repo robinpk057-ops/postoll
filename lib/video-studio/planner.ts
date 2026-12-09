@@ -29,6 +29,8 @@ export interface PlanRequest {
   realPersonConsent?: boolean;
   /** The user's brand colour (RRGGBB), used as the accent if readable. */
   brandAccent?: string;
+  /** Which real photos are available and what they show, in the user's exact words. */
+  assetBrief?: string;
 }
 
 export interface PlannedShot extends ScriptShot {

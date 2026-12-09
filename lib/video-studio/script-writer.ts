@@ -23,6 +23,7 @@ export function buildPrompt(req: PlanRequest, feedback?: string[]): { system: st
     `Style: ${req.style}`,
     `Idea: ${req.idea}`,
     `Real photos available: ${req.referenceImages}`,
+    req.assetBrief ? `About the photos:\n${req.assetBrief}` : "",
     "Locked facts:",
     facts,
     feedback?.length ? `Fix these problems from the last attempt:\n${feedback.map((f) => `- ${f}`).join("\n")}` : "",

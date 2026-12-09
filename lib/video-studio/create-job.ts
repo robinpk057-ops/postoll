@@ -10,6 +10,8 @@ import { planVideo, type PlanDeps, type PlanRequest, type PlanResult } from "./p
 import { VIDEO_CAP_USD } from "./budget";
 import { endCardLines } from "./locked-facts";
 import { accentFor, pickStylePack } from "./style-packs";
+import { assetBrief, chooseAssetsForVideo, type BrandAsset } from "./brand-kit";
+import type { LockedFact } from "./locked-facts";
 
 export interface NewJobRow {
   user_id: string;
@@ -44,6 +46,8 @@ export interface CreateJobDeps {
   /** Saves the job and all shots together. "duplicate" = another request with the same key won. */
   insertJob(job: NewJobRow, shots: NewShotRow[]): Promise<{ id: string } | "duplicate">;
   newId(): string;
+  /** Marks the photos used by a saved job, so tomorrow's video picks different ones. */
+  markAssetsUsed?(assetIds: string[]): Promise<void>;
 }
 
 export interface CreateJobInput {
@@ -54,6 +58,8 @@ export interface CreateJobInput {
   scheduledFor: Date;
   idempotencyKey: string;
   reviewMode?: boolean;
+  /** A saved brand kit. Its locked facts, category and colour replace what the request carries. */
+  brand?: { facts: LockedFact[]; category: string; accentHex: string | null; assets: BrandAsset[] };
 }
 
 export type CreateJobResult =
@@ -67,7 +73,26 @@ export async function createVideoJob(deps: CreateJobDeps, input: CreateJobInput)
   const existing = await deps.findJobByKey(input.userId, key);
   if (existing) return { ok: true, jobId: existing.id, credits: 0, duplicate: true };
 
-  const planned = await planVideo(input.request, deps.planDeps);
+  // A brand kit supplies the exact facts, the look and the real photos for this video.
+  let request = input.request;
+  let referenceUrls = input.referenceUrls;
+  let usedAssetIds: string[] = [];
+  if (input.brand) {
+    const chosen = chooseAssetsForVideo(input.brand.assets);
+    const picked = [chosen.feature, chosen.place].filter((a): a is BrandAsset => a !== null);
+    referenceUrls = picked.map((a) => a.url);
+    usedAssetIds = picked.map((a) => a.id);
+    request = {
+      ...request,
+      facts: input.brand.facts,
+      style: input.brand.category !== "default" ? input.brand.category : request.style,
+      brandAccent: input.brand.accentHex ?? undefined,
+      referenceImages: referenceUrls.length,
+      assetBrief: assetBrief(chosen),
+    };
+  }
+
+  const planned = await planVideo(request, deps.planDeps);
   if (!planned.ok) return { ok: false, reason: "plan", messages: planned.messages, plan: planned };
 
   const schedule = computeSchedule(input.scheduledFor, { reviewMode: input.reviewMode });
@@ -78,25 +103,25 @@ export async function createVideoJob(deps: CreateJobDeps, input: CreateJobInput)
     return { ok: false, reason: "insufficient_credits", messages: [`Not enough credits (${paid.available} available, ${planned.credits} needed).`], available: paid.available };
   }
 
-  const pack = pickStylePack(input.request.style, input.request.idea);
-  const accent = accentFor(pack, input.request.brandAccent);
-  const tier = input.request.tier === "premium" ? "premium" : "standard";
+  const pack = pickStylePack(request.style, request.idea);
+  const accent = accentFor(pack, request.brandAccent);
+  const tier = request.tier === "premium" ? "premium" : "standard";
   const job: NewJobRow = {
     user_id: input.userId,
-    style: input.request.style,
+    style: request.style,
     tier,
-    total_seconds: Math.round(input.request.totalSeconds),
+    total_seconds: Math.round(request.totalSeconds),
     plan: {
       script: planned.script,
-      facts: input.request.facts,
-      voiceMode: input.request.voiceMode,
+      facts: request.facts,
+      voiceMode: request.voiceMode,
       estimateUsd: planned.estimateUsd,
       musicPrompt: `Instrumental background music only, no vocals, no lyrics, for a short vertical social video. Style: ${pack.musicHint}. Mood: ${planned.script.musicMood || "warm and upbeat"}. Steady groove, clean and polished.`,
       stylePack: pack.id,
       theme: { accent },
       grade: pack.grade,
       // The closing card is drawn by the editor, only from what the user typed.
-      ...(endCardLines(input.request.facts).length ? { endCard: { lines: endCardLines(input.request.facts), seconds: 2.5, accent, bg: pack.endCardBg } } : {}),
+      ...(endCardLines(request.facts).length ? { endCard: { lines: endCardLines(request.facts), seconds: 2.5, accent, bg: pack.endCardBg } } : {}),
     },
     scheduled_for: input.scheduledFor.toISOString(),
     start_at: schedule.startAt.toISOString(),
@@ -113,7 +138,7 @@ export async function createVideoJob(deps: CreateJobDeps, input: CreateJobInput)
     model: planned.modelId,
     prompt: s.prompt,
     seconds: Math.max(1, Math.round(s.seconds)),
-    first_frame_url: s.referenceIndex !== undefined ? input.referenceUrls[s.referenceIndex] ?? null : null,
+    first_frame_url: s.referenceIndex !== undefined ? referenceUrls[s.referenceIndex] ?? null : null,
   }));
 
   try {
@@ -123,6 +148,9 @@ export async function createVideoJob(deps: CreateJobDeps, input: CreateJobInput)
       await deps.refund({ userId: input.userId, credits: planned.credits, ref });
       const winner = await deps.findJobByKey(input.userId, key);
       return winner ? { ok: true, jobId: winner.id, credits: 0, duplicate: true } : { ok: false, reason: "save_failed", messages: ["Could not save the video. You were not charged."] };
+    }
+    if (usedAssetIds.length && deps.markAssetsUsed) {
+      try { await deps.markAssetsUsed(usedAssetIds); } catch { /* rotation is best effort; the job is already saved */ }
     }
     return { ok: true, jobId: saved.id, credits: planned.credits, duplicate: false };
   } catch {
