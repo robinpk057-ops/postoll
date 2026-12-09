@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkTextAgainstFacts, endCardLines, lockFacts } from "@/lib/video-studio/locked-facts";
+import { checkTextAgainstFacts, endCardLines, lockFacts } from "../lib/video-studio/locked-facts";
 
 const facts = lockFacts([
   { kind: "name", value: "  Spice Garden  " },
