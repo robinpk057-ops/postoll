@@ -11,10 +11,11 @@ const req: PlanRequest = {
 const json = (o: unknown) => "Here you go:\n```json\n" + JSON.stringify(o) + "\n```";
 
 describe("script writer", () => {
-  it("tells the model to use every real photo as a photo shot and allows motion in the format", () => {
+  it("tells the model real photos are only starting frames, and people must start from a place photo", () => {
     const p = buildPrompt(req);
-    expect(p.system).toContain("MUST appear in exactly one shot");
-    expect(p.system).toContain('"motion"?: "photo"');
+    expect(p.system).toContain("only starting frames");
+    expect(p.system).toContain("EVERY shot that shows a person must start from a place photo");
+    expect(p.system).not.toContain('"motion"?');
   });
   it("puts the locked facts verbatim in the prompt", () => {
     const p = buildPrompt(req);
@@ -32,10 +33,10 @@ describe("script writer", () => {
     expect(s.shots[0].referenceIndex).toBe(1);
     expect(s.shots[1].referenceIndex).toBeUndefined();
   });
-  it("keeps motion photo only with a valid referenceIndex", () => {
-    const s = parseScript(json({ title: "T", caption: "C", shots: [{ prompt: "a", seconds: 10, referenceIndex: 0, motion: "photo" }, { prompt: "b", seconds: 10, motion: "photo" }] }), req);
-    expect(s.shots[0].motion).toBe("photo");
-    expect(s.shots[1].motion).toBeUndefined();
+  it("ignores a motion field: photos are never shown as stills", () => {
+    const s = parseScript(json({ title: "T", caption: "C", shots: [{ prompt: "a", seconds: 10, referenceIndex: 0, motion: "photo" }, { prompt: "b", seconds: 10 }] }), req);
+    expect(s.shots[0].referenceIndex).toBe(0);
+    expect(s.shots[0].motion).toBeUndefined();
   });
   it("rejects output with no shots or no JSON", () => {
     expect(() => parseScript("sorry", req)).toThrow();

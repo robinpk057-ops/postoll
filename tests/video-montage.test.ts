@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { buildBasicEditPlan } from "../lib/video-studio/basic-plan";
 import { fitClipsToDurations, totalDuration, validatePlan } from "../lib/video-studio/edit-plan";
 import { pickRecipe, RECIPES, seededRandom } from "../lib/video-studio/edit-recipes";
+import { detectTempo } from "../lib/video-studio/beat";
+import { pickMusic, MUSIC_PROFILES } from "../lib/video-studio/music-profiles";
 import { pickCutaways } from "../lib/video-studio/brand-kit";
 
 const shots = [
@@ -101,5 +103,78 @@ describe("cutaway photos from the kit", () => {
     const assets = [mk("a", "exterior", 3), mk("b", "dish", 0), mk("c", "interior", 1), mk("d", "exterior", 0), mk("e", "logo", 0)];
     const got = pickCutaways(assets, ["b"], 2);
     expect(got.map((x) => x.id)).toEqual(["d", "c"]);
+  });
+});
+
+describe("beat-matched edit", () => {
+  const ai = [
+    { idx: 0, seconds: 5, output_url: "https://x/a.mp4" }, { idx: 1, seconds: 6, output_url: "https://x/b.mp4" },
+    { idx: 2, seconds: 5, output_url: "https://x/c.mp4" }, { idx: 3, seconds: 4, output_url: "https://x/d.mp4" },
+  ];
+  const mk = (seed = "j1") => buildBasicEditPlan(ai, { stylePack: "food", seed, musicBpm: 122, totalSeconds: 20, endCard: { lines: ["X"], seconds: 2.5 } })!;
+  it("makes the content exactly the requested length minus the end card, with no stills", () => {
+    const plan = mk();
+    expect(validatePlan(plan)).toEqual([]);
+    expect(totalDuration(plan)).toBeCloseTo(20 - 2.5 + 0.15, 2);
+    expect(plan.clips.some((c) => c.still)).toBe(false);
+  });
+  it("lands every cut on a beat", () => {
+    const plan = mk();
+    const beat = 60 / 122;
+    let t = 0;
+    plan.clips.forEach((c, i) => {
+      const tr = plan.transitions![i];
+      if (!tr) return;
+      t += (c.outSec - c.inSec) / (c.speed ?? 1) - tr.seconds;
+      const onBeat = (t + tr.seconds) / beat;
+      if (i < plan.clips.length - 2) expect(Math.abs(onBeat - Math.round(onBeat))).toBeLessThan(0.02);
+    });
+  });
+  it("cuts food videos at one to two beats and keeps speed changes mild", () => {
+    const plan = mk();
+    const beat = 60 / 122;
+    expect(plan.clips.length).toBeGreaterThanOrEqual(14);
+    for (const c of plan.clips) { expect(c.speed!).toBeGreaterThan(0.75); expect(c.speed!).toBeLessThan(1.35); }
+    const avg = totalDuration(plan) / plan.clips.length;
+    expect(avg).toBeLessThan(beat * 3);
+  });
+  it("adds whooshes on scene changes and a thump with the flash on strong beats", () => {
+    const plan = mk();
+    expect(plan.sfx!.some((e) => e.kind === "whoosh")).toBe(true);
+    expect(plan.transitions!.some((t) => t.kind === "fadewhite")).toBe(true);
+  });
+  it("is repeatable and differs between videos", () => {
+    expect(mk("j1")).toEqual(mk("j1"));
+    expect(JSON.stringify(mk("j1").clips)).not.toEqual(JSON.stringify(mk("j2").clips));
+  });
+});
+
+describe("tempo detection", () => {
+  it("finds the tempo and first beat of a click track", () => {
+    const sr = 11025, y = new Float32Array(sr * 20), per = 60 / 122;
+    for (let t = 0.3; t < 19.5; t += per) { const i = Math.floor(t * sr); for (let k = 0; k < 200; k++) y[i + k] = Math.exp(-k / 40) * Math.sin(k * 0.4); }
+    const r = detectTempo(y, sr);
+    expect(Math.abs(r.bpm - 122)).toBeLessThan(0.8);
+    expect(Math.abs(r.firstBeatSec - 0.3)).toBeLessThan(0.04);
+  });
+});
+
+describe("music profiles", () => {
+  it("asks for the exact tempo and no vocals", () => {
+    const m = pickMusic("food", "job-1", "warm and lively");
+    expect(m.bpm).toBe(122);
+    expect(m.prompt).toContain("Exactly 122 BPM");
+    expect(m.prompt).toContain("no vocals");
+    expect(m.prompt).toContain("warm and lively");
+  });
+  it("gives different variations for different videos, repeatable for the same one", () => {
+    const set = new Set(Array.from({ length: 20 }, (_, i) => pickMusic("food", `day-${i}`).prompt));
+    expect(set.size).toBeGreaterThan(5);
+    expect(pickMusic("food", "x").prompt).toBe(pickMusic("food", "x").prompt);
+  });
+  it("uses a calm style for luxury and a hard one for fitness", () => {
+    expect(pickMusic("luxury", "s").profile.id).toBe("cinematic-ritual");
+    expect(["chenda-electronic", "street-trap"]).toContain(pickMusic("fitness", "s").profile.id);
+    expect(Object.keys(MUSIC_PROFILES).length).toBeGreaterThanOrEqual(6);
   });
 });

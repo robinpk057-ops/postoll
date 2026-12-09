@@ -3,7 +3,7 @@
  * extras stored on the job (captions, voice, music, grade). The planner that
  * fills job.plan comes later; this only reads what is there.
  */
-import type { EditCaption, EditClip, EditPlan, EditTransition, EndCard, Headline, VoiceSegment } from "./edit-plan";
+import { clipDur, type EditCaption, type EditClip, type EditPlan, type EditTransition, type EndCard, type Headline, type VoiceSegment } from "./edit-plan";
 import { pickRecipe, seededRandom, type EditRecipe } from "./edit-recipes";
 
 export interface PlanShot {
@@ -31,6 +31,10 @@ export interface JobPlanExtras {
   cutaways?: string[];
   /** Makes the shuffle repeatable: the same job always gets the same edit. */
   seed?: string;
+  /** Tempo of the music; when set, every cut and transition lands on this beat grid. */
+  musicBpm?: number;
+  /** Requested video length in seconds. The edit is made to match it exactly. */
+  totalSeconds?: number;
 }
 
 /** "Spice Garden" -> two-colour parts: all words white, the last word in the accent colour. */
@@ -40,6 +44,8 @@ export function headlineParts(text: string): Headline["parts"] {
 }
 
 const MIN_CUT = 0.45;
+/** The join from the last shot into the end card is a 0.15 s fade; the shots run this much longer to compensate. */
+const END_JOIN = 0.15;
 const MAX_STILL_SEC = 2.4;
 
 /**
@@ -109,11 +115,112 @@ export function buildMontage(ordered: PlanShot[], recipe: EditRecipe, cutaways: 
   return { clips: items.map((i) => i.clip), transitions, starts };
 }
 
+/** Splits `total` beats among shots in proportion to their seconds (largest remainder). */
+function allocateBeats(seconds: number[], total: number): number[] {
+  const sum = seconds.reduce((a, b) => a + b, 0) || 1;
+  const raw = seconds.map((s) => (s / sum) * total);
+  const base = raw.map((r) => Math.max(1, Math.floor(r)));
+  let left = total - base.reduce((a, b) => a + b, 0);
+  const order = raw.map((r, i) => ({ i, frac: r - Math.floor(r) })).sort((a, b) => b.frac - a.frac);
+  for (let k = 0; left > 0; k = (k + 1) % order.length, left--) base[order[k].i]++;
+  for (let k = order.length - 1; left < 0 && k >= 0; k--) { while (base[order[k].i] > 1 && left < 0) { base[order[k].i]--; left++; } if (k === 0 && left < 0) break; }
+  return base;
+}
+
+/**
+ * Beat-matched montage. Every cut length is a whole number of beats and every transition ends on a
+ * beat, so the picture moves with the music. The video is exactly `targetSec` long: each shot's
+ * source footage is stretched or squeezed slightly (speed 0.8 to 1.3) to fill its beats, so no
+ * still image is ever needed to fill time.
+ */
+export function buildBeatMontage(
+  ordered: PlanShot[], recipe: EditRecipe, bpm: number, targetSec: number, seed: string,
+): { clips: EditClip[]; transitions: EditTransition[]; starts: number[]; sfx: Array<{ atSec: number; kind: "whoosh" | "thump" }> } {
+  const rnd = seededRandom(seed);
+  const beat = 60 / bpm;
+  const totalBeats = Math.max(ordered.length, Math.round(targetSec / beat));
+  const perShot = allocateBeats(ordered.map((s) => s.seconds), totalBeats);
+  const focusPool = [{ x: 0.5, y: 0.5 }, { x: 0.15, y: 0.25 }, { x: 0.85, y: 0.3 }, { x: 0.2, y: 0.8 }, { x: 0.8, y: 0.75 }, { x: 0.5, y: 0.15 }];
+  const pickBeats = (left: number): number => {
+    const lo = recipe.cutBeats[0], hi = recipe.cutBeats[1];
+    const n = lo + Math.floor(rnd() * (hi - lo + 1));
+    return left - n < lo && left - n > 0 ? left : Math.min(n, left);
+  };
+
+  interface Cut { seg: number; beats: number; first: boolean }
+  const cuts: Cut[] = [];
+  ordered.forEach((_, seg) => {
+    let left = perShot[seg];
+    let first = true;
+    while (left > 0) { const b = pickBeats(left); cuts.push({ seg, beats: b, first }); left -= b; first = false; }
+  });
+
+  // Boundary times on the beat grid; the very last boundary is the exact end of the video.
+  const bound: number[] = [];
+  let acc = 0;
+  cuts.forEach((c, i) => { acc += c.beats; bound.push(i === cuts.length - 1 ? targetSec : acc * beat); });
+
+  // Transition after each cut, shorter than half a beat so it finishes on the beat.
+  const trans: EditTransition[] = [];
+  const sfx: Array<{ atSec: number; kind: "whoosh" | "thump" }> = [];
+  let beatCount = 0;
+  cuts.forEach((c, i) => {
+    beatCount += c.beats;
+    if (i === cuts.length - 1) return;
+    const next = cuts[i + 1];
+    const sameShot = next.seg === c.seg;
+    const strong = beatCount % 4 === 0;
+    let kind: EditTransition["kind"] = "fade";
+    let secs = 0.04;
+    if (!sameShot) {
+      kind = recipe.flash && strong ? "fadewhite" : recipe.transitions[Math.floor(rnd() * recipe.transitions.length)];
+      secs = Math.min(beat * 0.5, recipe.transitionSec[0] + (recipe.transitionSec[1] - recipe.transitionSec[0]) * rnd());
+    }
+    secs = Number(Math.max(0.04, Math.min(secs, c.beats * beat * 0.45)).toFixed(3));
+    trans.push({ kind, seconds: secs });
+    if (!sameShot) sfx.push({ atSec: Number(Math.max(0, bound[i] - secs - 0.06).toFixed(3)), kind: "whoosh" });
+    if (!sameShot && recipe.flash && strong) sfx.push({ atSec: Number(bound[i].toFixed(3)), kind: "thump" });
+  });
+
+  // Each cut's length on the timeline = its beat span + the overlap of the transition before it.
+  const timeline = cuts.map((_, i) => (bound[i] - (i === 0 ? 0 : bound[i - 1])) + (i === 0 ? 0 : trans[i - 1].seconds));
+  const starts: number[] = ordered.map(() => 0);
+  const clips: EditClip[] = [];
+  const consumed: number[] = ordered.map(() => 0);
+  const shotTimeline = ordered.map((_, seg) => cuts.reduce((a, c, i) => a + (c.seg === seg ? timeline[i] : 0), 0));
+  cuts.forEach((c, i) => {
+    const shot = ordered[c.seg];
+    // One speed per shot, so its footage fills exactly the beats it was given.
+    const speed = Math.min(1.3, Math.max(0.8, shot.seconds / (shotTimeline[c.seg] || 1)));
+    const window = timeline[i] * speed;
+    const inSec = Math.min(consumed[c.seg], Math.max(0, shot.seconds - 0.2));
+    const outSec = Math.min(shot.seconds, inSec + window);
+    consumed[c.seg] = outSec;
+    const k = clips.filter((x) => x.path === shot.output_url).length;
+    const punchIn = k % 2 === 1;
+    const z0 = punchIn ? recipe.punch[0] + (recipe.punch[1] - recipe.punch[0]) * rnd() : 1.0;
+    const z1 = punchIn ? z0 + 0.08 : 1.0 + (recipe.punch[0] - 1) * 0.6;
+    if (c.first) starts[c.seg] = Number((i === 0 ? 0 : bound[i - 1] - trans[i - 1].seconds).toFixed(2));
+    clips.push({
+      path: shot.output_url as string, inSec: Number(inSec.toFixed(3)), outSec: Number(Math.max(inSec + 0.1, outSec).toFixed(3)),
+      hasAudio: false, speed: Number(((Math.max(inSec + 0.1, outSec) - inSec) / timeline[i]).toFixed(4)),
+      zoom: k % 2 === 0 ? { from: z0, to: z1 } : { from: z1, to: z0 },
+      focus: focusPool[Math.floor(rnd() * focusPool.length)],
+    });
+  });
+  return { clips, transitions: trans, starts, sfx };
+}
+
 export function buildBasicEditPlan(shots: PlanShot[], extras: JobPlanExtras = {}): EditPlan | null {
   const ordered = [...shots].sort((a, b) => a.idx - b.idx);
   if (!ordered.length || ordered.some((s) => !s.output_url)) return null;
   const recipe = pickRecipe(extras.stylePack);
-  const montage = buildMontage(ordered, recipe, extras.cutaways ?? [], extras.seed ?? "default");
+  const seed = extras.seed ?? "default";
+  // With a known music tempo the edit is cut to the beat and made exactly the requested length.
+  const endSec = extras.endCard?.lines?.length ? (extras.endCard.seconds > 0 ? extras.endCard.seconds : 2.5) : 0;
+  const targetSec = extras.totalSeconds && extras.totalSeconds > 0 ? Number((extras.totalSeconds - endSec + (endSec ? END_JOIN : 0)).toFixed(3)) : ordered.reduce((a, s) => a + s.seconds, 0);
+  const beatMontage = extras.musicBpm && extras.musicBpm > 40 && extras.musicBpm < 220 ? buildBeatMontage(ordered, recipe, extras.musicBpm, targetSec, seed) : null;
+  const montage = beatMontage ?? { ...buildMontage(ordered, recipe, extras.cutaways ?? [], seed), sfx: [] as Array<{ atSec: number; kind: "whoosh" | "thump" }> };
   const plan: EditPlan = {
     width: 1080,
     height: 1920,
@@ -121,6 +228,7 @@ export function buildBasicEditPlan(shots: PlanShot[], extras: JobPlanExtras = {}
     clips: montage.clips,
     transitions: montage.transitions,
     captions: extras.captions ?? [],
+    ...(beatMontage ? { bpm: extras.musicBpm, sfx: beatMontage.sfx } : {}),
   };
   // Headlines come from the script's per-shot overlay text, timed where each shot starts on the final timeline.
   const headlines: Headline[] = [];

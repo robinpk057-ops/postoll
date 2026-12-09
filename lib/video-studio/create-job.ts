@@ -10,7 +10,8 @@ import { planVideo, type PlanDeps, type PlanRequest, type PlanResult } from "./p
 import { VIDEO_CAP_USD } from "./budget";
 import { endCardLines } from "./locked-facts";
 import { accentFor, pickStylePack } from "./style-packs";
-import { assetBrief, chooseAssetsForVideo, orderedAssets, pickCutaways, type BrandAsset } from "./brand-kit";
+import { pickMusic } from "./music-profiles";
+import { assetBrief, chooseAssetsForVideo, orderedAssets, type BrandAsset } from "./brand-kit";
 import type { LockedFact } from "./locked-facts";
 
 export interface NewJobRow {
@@ -77,16 +78,11 @@ export async function createVideoJob(deps: CreateJobDeps, input: CreateJobInput)
   let request = input.request;
   let referenceUrls = input.referenceUrls;
   let usedAssetIds: string[] = [];
-  let cutawayUrls: string[] = [];
   if (input.brand) {
     const chosen = chooseAssetsForVideo(input.brand.assets);
     const picked = orderedAssets(chosen);
     referenceUrls = picked.map((a) => a.url);
     usedAssetIds = picked.map((a) => a.id);
-    // More real photos become quick cutaways between the cuts.
-    const extra = pickCutaways(input.brand.assets, usedAssetIds, 4);
-    cutawayUrls = extra.map((a) => a.url);
-    usedAssetIds = [...usedAssetIds, ...extra.map((a) => a.id)];
     request = {
       ...request,
       facts: input.brand.facts,
@@ -110,6 +106,8 @@ export async function createVideoJob(deps: CreateJobDeps, input: CreateJobInput)
 
   const pack = pickStylePack(request.style, request.idea);
   const accent = accentFor(pack, request.brandAccent);
+  // Music is chosen per video: a style for this kind of content with a seeded variation, at a known tempo.
+  const music = pickMusic(pack.id, key, planned.script.musicMood);
   const tier = request.tier === "premium" ? "premium" : "standard";
   const job: NewJobRow = {
     user_id: input.userId,
@@ -121,9 +119,9 @@ export async function createVideoJob(deps: CreateJobDeps, input: CreateJobInput)
       facts: request.facts,
       voiceMode: request.voiceMode,
       estimateUsd: planned.estimateUsd,
-      musicPrompt: `Instrumental background music only, no vocals, no lyrics, for a short vertical social video. Style: ${pack.musicHint}. Mood: ${planned.script.musicMood || "warm and upbeat"}. Steady groove, clean and polished.`,
+      musicPrompt: music.prompt,
+      musicBpm: music.bpm,
       stylePack: pack.id,
-      ...(cutawayUrls.length ? { cutaways: cutawayUrls } : {}),
       theme: { accent },
       grade: pack.grade,
       // The closing card is drawn by the editor, only from what the user typed.

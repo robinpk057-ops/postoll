@@ -5,6 +5,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { detectTempo } from "../lib/video-studio/beat.ts";
 import { buildAss, buildEndCardAss, buildEndCardArgs, buildFfmpegArgs, fitClipsToDurations } from "../lib/video-studio/edit-plan.ts";
 
 const BASE = (process.env.POSTOLL_BASE_URL || "").replace(/\/$/, "");
@@ -52,6 +53,21 @@ try {
   plan.clips = fitted.clips; plan.transitions = fitted.transitions;
   if (plan.voice?.path) { const f = join(dir, "voice.mp3"); await download(plan.voice.path, f); plan.voice.path = f; }
   if (plan.music?.path) { const f = join(dir, "music.mp3"); await download(plan.music.path, f); plan.music.path = f; }
+
+  // Line the music up with the cuts: find its real tempo and first beat, then start it on the beat at the target tempo.
+  if (plan.music?.path && plan.bpm) {
+    const raw = spawnSync("ffmpeg", ["-v", "error", "-i", plan.music.path, "-t", "25", "-ac", "1", "-ar", "11025", "-f", "f32le", "-"], { maxBuffer: 1 << 28 }).stdout;
+    if (raw && raw.length > 44100) {
+      const x = new Float32Array(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.length - (raw.length % 4)));
+      const r = detectTempo(x, 11025);
+      let bpm = r.bpm;
+      if (Math.abs(bpm / plan.bpm - 2) < 0.1) bpm /= 2; else if (Math.abs(bpm / plan.bpm - 0.5) < 0.05) bpm *= 2;
+      if (r.confidence > 0.4 && Math.abs(bpm / plan.bpm - 1) < 0.1) {
+        plan.music.startSec = r.firstBeatSec; plan.music.tempo = Number((plan.bpm / bpm).toFixed(4));
+        console.log(`music: ${bpm} BPM found, target ${plan.bpm}, first beat ${r.firstBeatSec}s`);
+      } else console.log(`music: tempo not clear (${r.bpm} BPM, confidence ${r.confidence.toFixed(2)}), using it as is`);
+    }
+  }
 
   const fontsDir = process.env.FONTS_DIR || join(process.cwd(), "assets", "fonts");
   if (plan.endCard?.lines?.length) {

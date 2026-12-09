@@ -16,11 +16,16 @@ export interface EditClip {
   zoom?: { from: number; to: number };
   /** Where the zoom is centred, 0..1 across and down (default 0.5, 0.5). Gives a different angle on the same shot. */
   focus?: { x: number; y: number };
+  /** Playback speed (1 = normal). The cut takes (outSec - inSec) / speed on the timeline. */
+  speed?: number;
 }
+
+/** How long a clip lasts on the final timeline. */
+export const clipDur = (c: EditClip): number => (c.outSec - c.inSec) / (c.speed && c.speed > 0 ? c.speed : 1);
 
 export type TransitionKind =
   | "fade" | "smoothleft" | "smoothright" | "wipeleft" | "wiperight" | "dissolve" | "fadeblack"
-  | "slideleft" | "slideright" | "slideup" | "circleopen" | "pixelize" | "hblur";
+  | "slideleft" | "slideright" | "slideup" | "circleopen" | "pixelize" | "hblur" | "fadewhite";
 
 export interface EditTransition {
   kind: TransitionKind;
@@ -72,7 +77,18 @@ export interface EditPlan {
   headlines?: Headline[];
   captionStyle?: { fontName: string; fontSize: number; marginV: number };
   voice?: { path: string; segments: VoiceSegment[]; gain?: number };
-  music?: { path: string; gain?: number };
+  music?: {
+    path: string;
+    gain?: number;
+    /** Where the first beat is in the track; the track is started there so beats line up with the cuts. */
+    startSec?: number;
+    /** Playback tempo factor that corrects the track to the target BPM (1 = unchanged). */
+    tempo?: number;
+  };
+  /** Target tempo of the music in beats per minute; cuts are placed on this beat grid. */
+  bpm?: number;
+  /** Short sound effects (whooshes, thumps) made by the editor, placed on cuts. */
+  sfx?: Array<{ atSec: number; kind: "whoosh" | "thump" }>;
   /** Volume of the clips' own sound (0 to 1). */
   nativeAudioGain?: number;
   /** Look chosen by the style pack. Defaults keep the original colours. */
@@ -101,8 +117,8 @@ export function validatePlan(p: EditPlan): string[] {
   });
   const tr = resolvedTransitions(p);
   tr.forEach((t, i) => {
-    const a = p.clips[i] ? p.clips[i].outSec - p.clips[i].inSec : 0;
-    const b = p.clips[i + 1] ? p.clips[i + 1].outSec - p.clips[i + 1].inSec : 0;
+    const a = p.clips[i] ? clipDur(p.clips[i]) : 0;
+    const b = p.clips[i + 1] ? clipDur(p.clips[i + 1]) : 0;
     if (t.seconds <= 0 || t.seconds >= Math.min(a, b)) errs.push(`transition ${i}: must be shorter than both clips`);
   });
   if (p.width <= 0 || p.height <= 0 || p.fps <= 0) errs.push("bad size or fps");
@@ -121,11 +137,12 @@ export function fitClipsToDurations(p: EditPlan, real: Record<string, number>): 
     const dur = real[c.path];
     if (c.still || !dur || !(maxOut[c.path] > dur - 0.05)) return c;
     const k = Math.max(0.1, dur - 0.08) / maxOut[c.path];
-    return { ...c, inSec: Number((c.inSec * k).toFixed(3)), outSec: Number((c.outSec * k).toFixed(3)) };
+    // With a speed set (beat-matched edit) keep the timeline length by slowing playback; otherwise the cut simply gets shorter.
+    return { ...c, inSec: Number((c.inSec * k).toFixed(3)), outSec: Number((c.outSec * k).toFixed(3)), ...(c.speed ? { speed: Number((c.speed * k).toFixed(4)) } : {}) };
   });
   const transitions = clips.slice(1).map((_, i) => {
     const t = p.transitions?.[i] ?? SAME_SCENE_FADE;
-    const shorter = Math.min(clips[i].outSec - clips[i].inSec, clips[i + 1].outSec - clips[i + 1].inSec);
+    const shorter = Math.min(clipDur(clips[i]), clipDur(clips[i + 1]));
     return t.seconds < shorter * 0.5 ? t : { ...t, seconds: Number(Math.max(0.03, shorter * 0.35).toFixed(3)) };
   });
   return { ...p, clips, transitions };
@@ -137,7 +154,7 @@ export function resolvedTransitions(p: EditPlan): EditTransition[] {
 
 export function totalDuration(p: EditPlan): number {
   const tr = resolvedTransitions(p);
-  const sum = p.clips.reduce((a, c) => a + (c.outSec - c.inSec), 0);
+  const sum = p.clips.reduce((a, c) => a + clipDur(c), 0);
   return Number((sum - tr.reduce((a, t) => a + t.seconds, 0)).toFixed(3));
 }
 
@@ -190,7 +207,7 @@ const f = (n: number): string => Number(n.toFixed(3)).toString();
 /** Per-frame zoom between two scale factors, centred. Empty when the clip has no zoom. */
 function zoomFilter(c: EditClip, p: EditPlan): string {
   if (!c.zoom || (c.zoom.from === c.zoom.to && c.zoom.from === 1)) return "";
-  const frames = Math.max(1, Math.round((c.outSec - c.inSec) * p.fps));
+  const frames = Math.max(1, Math.round(clipDur(c) * p.fps));
   const z = `${f(c.zoom.from)}+(${f(c.zoom.to - c.zoom.from)})*on/${frames}`;
   const fx = Math.min(1, Math.max(0, c.focus?.x ?? 0.5));
   const fy = Math.min(1, Math.max(0, c.focus?.y ?? 0.5));
@@ -217,13 +234,13 @@ export function buildFfmpegArgs(
   const vf: string[] = [];
   const af: string[] = [];
   const nativeGain = p.nativeAudioGain ?? 0.35;
-  const durs = p.clips.map((c) => c.outSec - c.inSec);
+  const durs = p.clips.map((c) => clipDur(c));
 
   p.clips.forEach((c, i) => {
     if (c.still) args.push("-loop", "1", "-framerate", String(p.fps), "-t", f(c.outSec - c.inSec));
     args.push("-i", c.path);
     vf.push(
-      `[${i}:v]trim=${f(c.inSec)}:${f(c.outSec)},setpts=PTS-STARTPTS,scale=${p.width}:${p.height}:flags=lanczos:force_original_aspect_ratio=increase,crop=${p.width}:${p.height},setsar=1,fps=${p.fps}${zoomFilter(c, p)},format=yuv420p[v${i}]`,
+      `[${i}:v]trim=${f(c.inSec)}:${f(c.outSec)},setpts=(PTS-STARTPTS)/${f(c.speed && c.speed > 0 ? c.speed : 1)},scale=${p.width}:${p.height}:flags=lanczos:force_original_aspect_ratio=increase,crop=${p.width}:${p.height},setsar=1,fps=${p.fps}${zoomFilter(c, p)},format=yuv420p[v${i}]`,
     );
     af.push(
       c.hasAudio
@@ -269,7 +286,9 @@ export function buildFfmpegArgs(
   if (p.music) {
     const mi = nextInput++;
     args.push("-i", p.music.path);
-    af.push(`[${mi}:a]atrim=0:${f(total)},asetpts=PTS-STARTPTS,aresample=44100,aformat=channel_layouts=stereo,afade=t=in:d=1.0,afade=t=out:st=${f(Math.max(0, total - 2))}:d=2,volume=${p.music.gain ?? 0.55}[mus]`);
+    const mt = p.music.tempo && p.music.tempo > 0.5 && p.music.tempo < 2 ? p.music.tempo : 1;
+    const ms = Math.max(0, p.music.startSec ?? 0);
+    af.push(`[${mi}:a]atrim=${f(ms)}:${f(ms + total * mt)},asetpts=PTS-STARTPTS,${mt !== 1 ? `atempo=${f(mt)},` : ""}aresample=44100,aformat=channel_layouts=stereo,afade=t=in:d=0.3,afade=t=out:st=${f(Math.max(0, total - 2))}:d=2,volume=${p.music.gain ?? 0.55}[mus]`);
     if (voiceLabel) {
       af.push(`[mus]${voiceLabel}sidechaincompress=threshold=0.02:ratio=10:attack=15:release=500[musd]`);
       mixLabels.push("[musd]");
@@ -277,6 +296,16 @@ export function buildFfmpegArgs(
       mixLabels.push("[mus]");
     }
   }
+
+  (p.sfx ?? []).forEach((e, k) => {
+    const ms = Math.max(0, Math.round(e.atSec * 1000));
+    if (e.kind === "whoosh") {
+      af.push(`anoisesrc=d=0.5:c=pink:r=44100,highpass=f=500,lowpass=f=6000,afade=t=in:d=0.3,afade=t=out:st=0.3:d=0.2,volume=0.5,aformat=channel_layouts=stereo,adelay=${ms}|${ms}[sx${k}]`);
+    } else {
+      af.push(`sine=f=55:d=0.25,afade=t=out:st=0.03:d=0.22,volume=1.4,aformat=channel_layouts=stereo,aresample=44100,adelay=${ms}|${ms}[sx${k}]`);
+    }
+    mixLabels.push(`[sx${k}]`);
+  });
 
   af.push(`${mixLabels.join("")}amix=inputs=${mixLabels.length}:duration=longest:normalize=0,atrim=0:${f(total)},loudnorm=I=-14:TP=-1.5:LRA=11[aout]`);
 
