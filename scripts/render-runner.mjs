@@ -4,6 +4,7 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { buildAss, buildEndCardAss, buildEndCardArgs, buildFfmpegArgs } from "../lib/video-studio/edit-plan.ts";
 
 const BASE = (process.env.POSTOLL_BASE_URL || "").replace(/\/$/, "");
@@ -29,7 +30,7 @@ const { job, upload } = claim.json;
 if (!job) { console.log("no render job waiting"); process.exit(0); }
 console.log(`rendering job ${job.id}`);
 
-const dir = join(process.env.RUNNER_TEMP || "/tmp", `render-${job.id}`);
+const dir = join(process.env.RUNNER_TEMP || tmpdir(), `render-${job.id}`);
 mkdirSync(dir, { recursive: true });
 
 try {

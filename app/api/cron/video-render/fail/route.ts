@@ -12,14 +12,14 @@ export async function POST(req: NextRequest) {
 
   const { data: job } = await db
     .from("video_jobs")
-    .select("id,user_id,credit_ref,credits_charged,attempts,status,locked_by")
+    .select("id,user_id,credit_ref,credits_charged,render_attempts,status,locked_by")
     .eq("id", body.jobId)
     .maybeSingle();
   if (!job || job.status !== "rendering" || job.locked_by !== body.worker) {
     return NextResponse.json({ error: "not_owner_or_not_rendering" }, { status: 409 });
   }
   const reason = `render_failed: ${String(body.error ?? "unknown").slice(0, 200)}`;
-  if (job.attempts >= MAX_RENDER_ATTEMPTS) {
+  if (job.render_attempts >= MAX_RENDER_ATTEMPTS) {
     await failAndRefund(db, job, reason);
     return NextResponse.json({ ok: true, final: true });
   }

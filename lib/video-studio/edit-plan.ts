@@ -208,7 +208,8 @@ export function buildFfmpegArgs(
 
   af.push(`${mixLabels.join("")}amix=inputs=${mixLabels.length}:duration=longest:normalize=0,atrim=0:${f(total)},loudnorm=I=-14:TP=-1.5:LRA=11[aout]`);
 
-  const esc = (s: string): string => s.replace(/\\/g, "/").replace(/:/g, "\\:").replace(/'/g, "\\'");
+  // Quoted so Windows paths like C:/dir work: inside quotes, only the option-level \: escape applies.
+  const esc = (s: string): string => `'${s.replace(/\\/g, "/").replace(/'/g, "").replace(/:/g, "\\:")}'`;
   const grade = p.grade === undefined ? DEFAULT_GRADE : p.grade;
   const capFilter = (p.captions ?? []).length
     ? `ass=filename=${esc(io.assPath)}:fontsdir=${esc(io.fontsDir)}`
@@ -253,7 +254,7 @@ export function buildEndCardArgs(
   card: EndCard,
   io: { width: number; height: number; fps: number; assPath: string; fontsDir: string; outPath: string },
 ): string[] {
-  const esc = (x: string): string => x.replace(/\\/g, "/").replace(/:/g, "\\:").replace(/'/g, "\\'");
+  const esc = (x: string): string => `'${x.replace(/\\/g, "/").replace(/'/g, "").replace(/:/g, "\\:")}'`;
   const vf = `vignette=PI/3,ass=filename=${esc(io.assPath)}:fontsdir=${esc(io.fontsDir)}`;
   return [
     "-y", "-v", "error",

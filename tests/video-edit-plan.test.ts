@@ -29,7 +29,7 @@ describe("edit plan", () => {
     expect(g.match(/xfade=/g)).toHaveLength(2);
     expect(g).toContain("sidechaincompress");
     expect(g).toContain("loudnorm");
-    expect(g).toContain("ass=filename=/tmp/c.ass");
+    expect(g).toContain("ass=filename='/tmp/c.ass'");
     expect(args.filter((a) => a === "-i")).toHaveLength(5);
     expect(args[args.length - 1]).toBe("out.mp4");
   });
