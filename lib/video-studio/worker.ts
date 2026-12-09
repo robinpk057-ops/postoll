@@ -152,6 +152,11 @@ export async function advanceJob(deps: WorkerDeps, job: WorkerJob): Promise<stri
 
   for (const shot of shots) {
     if (shot.status === "done" || shot.status === "skipped") continue;
+    // A photo shot needs no generation: the user's own photo is the clip, moved by the editor.
+    if (shot.shot_type === "image_motion" && shot.first_frame_url) {
+      await deps.updateShot(shot.id, { status: "done", output_url: shot.first_frame_url, cost_usd: 0, last_error: null });
+      continue;
+    }
     if (shot.shot_type !== "video") continue; // other shot types belong to later phases
 
     // A: already submitted -> poll it.

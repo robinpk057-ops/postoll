@@ -10,6 +10,8 @@ export interface EditClip {
   inSec: number;
   outSec: number;
   hasAudio: boolean;
+  /** The path is a still photo, shown for the clip length. */
+  still?: boolean;
   /** Slow push-in (or pull-out) over the clip: scale factor from -> to, e.g. 1.0 -> 1.1. */
   zoom?: { from: number; to: number };
 }
@@ -190,6 +192,7 @@ export function buildFfmpegArgs(
   const durs = p.clips.map((c) => c.outSec - c.inSec);
 
   p.clips.forEach((c, i) => {
+    if (c.still) args.push("-loop", "1", "-framerate", String(p.fps), "-t", f(c.outSec - c.inSec));
     args.push("-i", c.path);
     vf.push(
       `[${i}:v]trim=${f(c.inSec)}:${f(c.outSec)},setpts=PTS-STARTPTS,scale=${p.width}:${p.height}:flags=lanczos:force_original_aspect_ratio=increase,crop=${p.width}:${p.height},setsar=1,fps=${p.fps}${zoomFilter(c, p)},format=yuv420p[v${i}]`,

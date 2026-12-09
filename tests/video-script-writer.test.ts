@@ -27,6 +27,11 @@ describe("script writer", () => {
     expect(s.shots[0].referenceIndex).toBe(1);
     expect(s.shots[1].referenceIndex).toBeUndefined();
   });
+  it("keeps motion photo only with a valid referenceIndex", () => {
+    const s = parseScript(json({ title: "T", caption: "C", shots: [{ prompt: "a", seconds: 10, referenceIndex: 0, motion: "photo" }, { prompt: "b", seconds: 10, motion: "photo" }] }), req);
+    expect(s.shots[0].motion).toBe("photo");
+    expect(s.shots[1].motion).toBeUndefined();
+  });
   it("rejects output with no shots or no JSON", () => {
     expect(() => parseScript("sorry", req)).toThrow();
     expect(() => parseScript(json({ title: "T", shots: [] }), req)).toThrow();

@@ -101,4 +101,10 @@ describe("headlines and zoom", () => {
     const g = buildFfmpegArgs(plan, { assPath: "c.ass", fontsDir: "f", outPath: "o.mp4" }).args.join(" ");
     expect(g.match(/zoompan/g)?.length).toBe(1);
   });
+  it("loops a still photo for the clip length", () => {
+    const still = { ...plan, clips: [{ path: "p.jpg", inSec: 0, outSec: 4, hasAudio: false, still: true }, plan.clips[1]], transitions: [{ kind: "fade" as const, seconds: 0.15 }] };
+    const { args } = buildFfmpegArgs(still, { assPath: "/tmp/c.ass", fontsDir: "/fonts", outPath: "out.mp4" });
+    const k = args.indexOf("p.jpg");
+    expect(args.slice(k - 7, k + 1)).toEqual(["-loop", "1", "-framerate", "30", "-t", "4", "-i", "p.jpg"]);
+  });
 });

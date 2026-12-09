@@ -31,8 +31,8 @@ export interface NewJobRow {
 
 export interface NewShotRow {
   idx: number;
-  shot_type: "video";
-  model: string;
+  shot_type: "video" | "image_motion";
+  model: string | null;
   prompt: string;
   seconds: number;
   first_frame_url: string | null;
@@ -132,14 +132,18 @@ export async function createVideoJob(deps: CreateJobDeps, input: CreateJobInput)
     credits_charged: planned.credits,
     cost_cap_usd: tier === "premium" ? VIDEO_CAP_USD.premium : VIDEO_CAP_USD.standard,
   };
-  const shots: NewShotRow[] = planned.script.shots.map((s, idx) => ({
+  const shots: NewShotRow[] = planned.script.shots.map((s, idx) => {
+    const frame = s.referenceIndex !== undefined ? referenceUrls[s.referenceIndex] ?? null : null;
+    const isPhoto = s.motion === "photo" && frame !== null;
+    return {
     idx,
-    shot_type: "video",
-    model: planned.modelId,
+    shot_type: isPhoto ? "image_motion" : "video",
+    model: isPhoto ? null : planned.modelId,
     prompt: s.prompt,
     seconds: Math.max(1, Math.round(s.seconds)),
-    first_frame_url: s.referenceIndex !== undefined ? referenceUrls[s.referenceIndex] ?? null : null,
-  }));
+    first_frame_url: frame,
+    };
+  });
 
   try {
     const saved = await deps.insertJob(job, shots);

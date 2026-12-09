@@ -9,6 +9,7 @@ export interface PlanShot {
   idx: number;
   seconds: number;
   output_url: string | null;
+  shot_type?: string;
 }
 
 export interface JobPlanExtras {
@@ -42,7 +43,7 @@ export function buildBasicEditPlan(shots: PlanShot[], extras: JobPlanExtras = {}
     fps: 30,
     // Slow push-in on even shots, pull-out on odd ones, so the cuts keep moving.
     clips: ordered.map((s, i) => ({
-      path: s.output_url as string, inSec: 0, outSec: s.seconds, hasAudio: false,
+      path: s.output_url as string, inSec: 0, outSec: s.seconds, hasAudio: false, still: s.shot_type === "image_motion",
       zoom: i % 2 === 0 ? { from: 1.0, to: 1.1 } : { from: 1.1, to: 1.0 },
     })),
     captions: extras.captions ?? [],
