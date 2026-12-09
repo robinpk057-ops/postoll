@@ -27,6 +27,8 @@ export interface PlanRequest {
   /** Real photos or clips the user gave; used as first frames or edited in directly. */
   referenceImages: number;
   realPersonConsent?: boolean;
+  /** The user's brand colour (RRGGBB), used as the accent if readable. */
+  brandAccent?: string;
 }
 
 export interface PlannedShot extends ScriptShot {

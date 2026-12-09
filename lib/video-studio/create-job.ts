@@ -9,6 +9,7 @@ import { computeSchedule } from "./job-states";
 import { planVideo, type PlanDeps, type PlanRequest, type PlanResult } from "./planner";
 import { VIDEO_CAP_USD } from "./budget";
 import { endCardLines } from "./locked-facts";
+import { accentFor, pickStylePack } from "./style-packs";
 
 export interface NewJobRow {
   user_id: string;
@@ -77,6 +78,8 @@ export async function createVideoJob(deps: CreateJobDeps, input: CreateJobInput)
     return { ok: false, reason: "insufficient_credits", messages: [`Not enough credits (${paid.available} available, ${planned.credits} needed).`], available: paid.available };
   }
 
+  const pack = pickStylePack(input.request.style, input.request.idea);
+  const accent = accentFor(pack, input.request.brandAccent);
   const tier = input.request.tier === "premium" ? "premium" : "standard";
   const job: NewJobRow = {
     user_id: input.userId,
@@ -88,9 +91,12 @@ export async function createVideoJob(deps: CreateJobDeps, input: CreateJobInput)
       facts: input.request.facts,
       voiceMode: input.request.voiceMode,
       estimateUsd: planned.estimateUsd,
-      musicPrompt: `Instrumental background music only, no vocals, no lyrics, for a short vertical social video. Mood: ${planned.script.musicMood || "warm, upbeat, modern acoustic"}. Steady groove, clean and polished.`,
+      musicPrompt: `Instrumental background music only, no vocals, no lyrics, for a short vertical social video. Style: ${pack.musicHint}. Mood: ${planned.script.musicMood || "warm and upbeat"}. Steady groove, clean and polished.`,
+      stylePack: pack.id,
+      theme: { accent },
+      grade: pack.grade,
       // The closing card is drawn by the editor, only from what the user typed.
-      ...(endCardLines(input.request.facts).length ? { endCard: { lines: endCardLines(input.request.facts), seconds: 2.5 } } : {}),
+      ...(endCardLines(input.request.facts).length ? { endCard: { lines: endCardLines(input.request.facts), seconds: 2.5, accent, bg: pack.endCardBg } } : {}),
     },
     scheduled_for: input.scheduledFor.toISOString(),
     start_at: schedule.startAt.toISOString(),

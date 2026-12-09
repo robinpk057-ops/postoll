@@ -17,6 +17,7 @@ export interface JobPlanExtras {
   music?: { url: string; gain?: number };
   grade?: string | null;
   endCard?: EndCard;
+  theme?: { accent: string };
   /** Request for a generated instrumental track; filled into `music` by the worker. */
   musicPrompt?: string;
   musicTried?: boolean;
@@ -56,7 +57,8 @@ export function buildBasicEditPlan(shots: PlanShot[], extras: JobPlanExtras = {}
   });
   if (headlines.length) plan.headlines = headlines;
   if (extras.grade !== undefined) plan.grade = extras.grade;
-  if (extras.endCard?.lines?.length) plan.endCard = { lines: extras.endCard.lines, seconds: extras.endCard.seconds > 0 ? extras.endCard.seconds : 2.5 };
+  if (extras.theme) plan.theme = extras.theme;
+  if (extras.endCard?.lines?.length) plan.endCard = { lines: extras.endCard.lines, seconds: extras.endCard.seconds > 0 ? extras.endCard.seconds : 2.5, accent: extras.endCard.accent, bg: extras.endCard.bg };
   if (extras.voice?.url && extras.voice.segments?.length) {
     plan.voice = { path: extras.voice.url, segments: extras.voice.segments, gain: extras.voice.gain };
   }
