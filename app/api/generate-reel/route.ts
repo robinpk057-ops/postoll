@@ -326,7 +326,8 @@ async function createVideoJob(params: {
   if (previousFrameUrl) {
     payload.frame_images = [
       {
-        url: previousFrameUrl,
+        type: "image_url",
+        image_url: { url: previousFrameUrl },
         frame_type: "first_frame",
       },
     ];
