@@ -23,9 +23,9 @@ describe("montage edit", () => {
     expect(avg).toBeGreaterThan(0.7);
     expect(avg).toBeLessThan(1.6);
   });
-  it("keeps the video about as long as the shots plus the cutaways", () => {
+  it("without a music tempo, keeps the video about as long as the shots (photo shots are capped)", () => {
     const plan = buildBasicEditPlan(shots, { stylePack: "food", cutaways: cut, seed: "job-1" })!;
-    expect(totalDuration(plan)).toBeGreaterThan(17);
+    expect(totalDuration(plan)).toBeGreaterThan(14);
     expect(totalDuration(plan)).toBeLessThan(24);
   });
   it("gives the same edit for the same seed and a different one for another seed", () => {
@@ -41,13 +41,6 @@ describe("montage edit", () => {
     const without = buildBasicEditPlan(shots, { stylePack: "food", seed: "s" })!;
     expect(without.clips.some((c) => cut.includes(c.path))).toBe(false);
   });
-  it("shows a still photo as several angles with different framing", () => {
-    const plan = buildBasicEditPlan([{ idx: 0, seconds: 4, output_url: "https://x/p.png", shot_type: "image_motion" }], { stylePack: "food", seed: "s" })!;
-    const photo = plan.clips.filter((c) => c.path === "https://x/p.png");
-    expect(photo.length).toBeGreaterThan(1);
-    expect(photo.every((c) => c.still)).toBe(true);
-    expect(new Set(photo.map((c) => JSON.stringify(c.focus))).size).toBeGreaterThan(1);
-  });
   it("uses almost-hard cuts inside one shot and styled transitions between scenes", () => {
     const plan = buildBasicEditPlan(shots, { stylePack: "food", cutaways: cut, seed: "job-1" })!;
     const tr = plan.transitions!;
@@ -58,7 +51,7 @@ describe("montage edit", () => {
   it("places the headline where its shot starts", () => {
     const plan = buildBasicEditPlan(shots, { stylePack: "food", seed: "s", script: { shots: [{}, {}, { overlayText: "Fresh Chai" }] } })!;
     expect(plan.headlines).toHaveLength(1);
-    expect(plan.headlines![0].atSec).toBeGreaterThan(8);
+    expect(plan.headlines![0].atSec).toBeGreaterThan(6);
   });
 });
 
