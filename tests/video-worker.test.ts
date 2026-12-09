@@ -108,3 +108,23 @@ describe("video worker", () => {
     expect(log).toContain("settle r1 0");
   });
 });
+
+describe("video worker qc step", () => {
+  it("builds the edit plan and moves to rendering when every clip is stored", async () => {
+    const { deps, state } = setup([
+      shot(0, { status: "done", output_url: "https://store/a.mp4" }),
+      shot(1, { status: "done", output_url: "https://store/b.mp4" }),
+    ]);
+    const msg = await advanceJob(deps, { ...job, status: "qc" });
+    expect(msg).toContain("moved to rendering");
+    expect(state.job.status).toBe("rendering");
+    const edit = (state.job.plan as { edit: { clips: unknown[] } }).edit;
+    expect(edit.clips).toHaveLength(2);
+  });
+  it("sends the job back to generating if a clip is missing", async () => {
+    const { deps, state } = setup([shot(0, { status: "done", output_url: "https://store/a.mp4" }), shot(1, { status: "done", output_url: null })]);
+    const msg = await advanceJob(deps, { ...job, status: "qc" });
+    expect(msg).toContain("missing clip");
+    expect(state.job.status).toBe("generating");
+  });
+});
