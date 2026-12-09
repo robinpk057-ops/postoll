@@ -71,3 +71,34 @@ describe("end card", () => {
     expect(plan?.endCard?.lines).toEqual(card.lines);
   });
 });
+
+describe("headlines and zoom", () => {
+  it("turns shot overlay text into timed two-colour headlines and alternates zoom", () => {
+    const plan = buildBasicEditPlan(
+      [{ idx: 0, seconds: 4, output_url: "https://x/a.mp4" }, { idx: 1, seconds: 4, output_url: "https://x/b.mp4" }],
+      { script: { shots: [{ overlayText: "Fresh Biryani" }, {}] } },
+    );
+    expect(plan?.headlines).toHaveLength(1);
+    expect(plan?.headlines?.[0].parts).toEqual([{ text: "Fresh", accent: false }, { text: "Biryani", accent: true }]);
+    expect(plan?.clips[0].zoom).toEqual({ from: 1.0, to: 1.1 });
+    expect(plan?.clips[1].zoom).toEqual({ from: 1.1, to: 1.0 });
+  });
+  it("writes the headline into the caption file with the accent colour", () => {
+    const base = { width: 1080, height: 1920, fps: 30, clips: [{ path: "a.mp4", inSec: 0, outSec: 4, hasAudio: false }] };
+    const ass = buildAss({ ...base, headlines: [{ atSec: 0.25, durSec: 3, parts: [{ text: "Fresh" }, { text: "Biryani", accent: true }] }] });
+    expect(ass).toContain("Style: Head");
+    expect(ass).toContain("Biryani");
+    expect(ass).toContain("&HFFC800&");
+  });
+  it("adds a zoom filter only to clips that have one", () => {
+    const plan: EditPlan = {
+      width: 1080, height: 1920, fps: 30,
+      clips: [
+        { path: "a.mp4", inSec: 0, outSec: 4, hasAudio: false, zoom: { from: 1, to: 1.1 } },
+        { path: "b.mp4", inSec: 0, outSec: 4, hasAudio: false },
+      ],
+    };
+    const g = buildFfmpegArgs(plan, { assPath: "c.ass", fontsDir: "f", outPath: "o.mp4" }).args.join(" ");
+    expect(g.match(/zoompan/g)?.length).toBe(1);
+  });
+});

@@ -10,6 +10,8 @@ export interface EditClip {
   inSec: number;
   outSec: number;
   hasAudio: boolean;
+  /** Slow push-in (or pull-out) over the clip: scale factor from -> to, e.g. 1.0 -> 1.1. */
+  zoom?: { from: number; to: number };
 }
 
 export type TransitionKind = "fade" | "smoothleft" | "smoothright" | "wipeleft" | "dissolve" | "fadeblack" | "slideleft";
@@ -38,6 +40,19 @@ export interface VoiceSegment {
   atSec: number;
 }
 
+export interface HeadlinePart {
+  text: string;
+  /** Drawn in the accent colour (cyan). */
+  accent?: boolean;
+}
+
+/** Big two-colour title that pops in, like the headline text in short-form brand videos. */
+export interface Headline {
+  atSec: number;
+  durSec: number;
+  parts: HeadlinePart[];
+}
+
 export interface EditPlan {
   width: number;
   height: number;
@@ -48,6 +63,7 @@ export interface EditPlan {
   /** ffmpeg video filter string for the colour grade, or null. */
   grade?: string | null;
   captions?: EditCaption[];
+  headlines?: Headline[];
   captionStyle?: { fontName: string; fontSize: number; marginV: number };
   voice?: { path: string; segments: VoiceSegment[]; gain?: number };
   music?: { path: string; gain?: number };
@@ -105,9 +121,17 @@ export function buildAss(p: EditPlan): string {
     "[V4+ Styles]",
     "Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding",
     `Style: Cap,${cleanAss(st.fontName)},${Math.round(st.fontSize)},&H0000DCFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,8,3,2,60,60,${Math.round(st.marginV)},1`,
+    "Style: Head,Poppins,150,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,7,3,8,70,70,330,1",
     "", "[Events]",
     "Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text",
   ];
+  for (const h of p.headlines ?? []) {
+    const text = h.parts
+      .map((part) => `{\\c${part.accent ? "&HFFC800&" : "&HFFFFFF&"}}${cleanAss(part.text)}`)
+      .join(" ");
+    if (!text.trim()) continue;
+    lines.push(`Dialogue: 1,${assTime(h.atSec)},${assTime(h.atSec + h.durSec)},Head,,0,0,0,,{\\fad(90,140)\\fscx72\\fscy72\\t(0,200,\\fscx100\\fscy100)}${text}`);
+  }
   for (const cap of p.captions ?? []) {
     if (!cap.words.length) continue;
     const last = cap.words[cap.words.length - 1];
@@ -125,6 +149,14 @@ export function buildAss(p: EditPlan): string {
 }
 
 const f = (n: number): string => Number(n.toFixed(3)).toString();
+
+/** Per-frame zoom between two scale factors, centred. Empty when the clip has no zoom. */
+function zoomFilter(c: EditClip, p: EditPlan): string {
+  if (!c.zoom || c.zoom.from === c.zoom.to) return "";
+  const frames = Math.max(1, Math.round((c.outSec - c.inSec) * p.fps));
+  const z = `${f(c.zoom.from)}+(${f(c.zoom.to - c.zoom.from)})*on/${frames}`;
+  return `,zoompan=z='${z}':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=${p.width}x${p.height}:fps=${p.fps}`;
+}
 
 export interface FfmpegBuild {
   args: string[];
@@ -151,7 +183,7 @@ export function buildFfmpegArgs(
   p.clips.forEach((c, i) => {
     args.push("-i", c.path);
     vf.push(
-      `[${i}:v]trim=${f(c.inSec)}:${f(c.outSec)},setpts=PTS-STARTPTS,scale=${p.width}:${p.height}:flags=lanczos:force_original_aspect_ratio=increase,crop=${p.width}:${p.height},setsar=1,fps=${p.fps},format=yuv420p[v${i}]`,
+      `[${i}:v]trim=${f(c.inSec)}:${f(c.outSec)},setpts=PTS-STARTPTS,scale=${p.width}:${p.height}:flags=lanczos:force_original_aspect_ratio=increase,crop=${p.width}:${p.height},setsar=1,fps=${p.fps}${zoomFilter(c, p)},format=yuv420p[v${i}]`,
     );
     af.push(
       c.hasAudio
@@ -211,7 +243,7 @@ export function buildFfmpegArgs(
   // Quoted so Windows paths like C:/dir work: inside quotes, only the option-level \: escape applies.
   const esc = (s: string): string => `'${s.replace(/\\/g, "/").replace(/'/g, "").replace(/:/g, "\\:")}'`;
   const grade = p.grade === undefined ? DEFAULT_GRADE : p.grade;
-  const capFilter = (p.captions ?? []).length
+  const capFilter = (p.captions ?? []).length || (p.headlines ?? []).length
     ? `ass=filename=${esc(io.assPath)}:fontsdir=${esc(io.fontsDir)}`
     : null;
   vf.push(`[${cur}]${[grade, capFilter].filter(Boolean).join(",") || "null"}[vout]`);
