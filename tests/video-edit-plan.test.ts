@@ -123,5 +123,7 @@ describe("headlines and zoom", () => {
     const g = buildFfmpegArgs(p, { assPath: "a", fontsDir: "f", outPath: "o.mp4" }).args.join(" ");
     expect(g.match(/settb=AVTB/g)!.length).toBe(4 + 2 + 1); // 4 clips, 2 concat groups, 1 xfade
     expect(g).toContain("-t 7.8");
+    // the frame-rate filter resets the clock, so the clock filter must come after it
+    expect(g).toContain("concat=n=2:v=1:a=0,fps=30,settb=AVTB");
   });
 });

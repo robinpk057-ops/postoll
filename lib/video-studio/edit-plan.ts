@@ -261,7 +261,7 @@ export function buildFfmpegArgs(
   groups.forEach((g, gi) => {
     gd.push(g.reduce((a, i) => a + durs[i], 0));
     if (g.length === 1) { gv.push(`v${g[0]}`); ga.push(`a${g[0]}`); return; }
-    vf.push(`${g.map((i) => `[v${i}]`).join("")}concat=n=${g.length}:v=1:a=0,settb=AVTB,fps=${p.fps}[gv${gi}]`);
+    vf.push(`${g.map((i) => `[v${i}]`).join("")}concat=n=${g.length}:v=1:a=0,fps=${p.fps},settb=AVTB[gv${gi}]`);
     af.push(`${g.map((i) => `[a${i}]`).join("")}concat=n=${g.length}:v=0:a=1[ga${gi}]`);
     gv.push(`gv${gi}`); ga.push(`ga${gi}`);
   });
