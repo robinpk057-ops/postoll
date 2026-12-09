@@ -17,7 +17,8 @@ export function buildPrompt(req: PlanRequest, feedback?: string[]): { system: st
     "Open with a hook in the first shot. End with a clear closing beat. Vary the shots (close-up, wide, movement).",
     req.voiceMode === "narrator" ? "Also write narration: one continuous script of about 2.5 words per second, matching the total length." : "Do not write narration.",
     "musicMood: 3 to 8 words describing the instrumental background music (genre, mood, tempo). No artist or song names.",
-    'Return: {"title": string, "caption": string, "musicMood": string, "narration"?: string, "shots": [{"prompt": string, "seconds": number, "overlayText"?: string, "referenceIndex"?: number}]}',
+    'Return: {"title": string, "caption": string, "musicMood": string, "narration"?: string, "shots": [{"prompt": string, "seconds": number, "overlayText"?: string, "referenceIndex"?: number, "motion"?: "photo"}]}',
+    "REAL PHOTOS: when real photos are available, every one of them MUST appear in exactly one shot as a photo shot (motion \"photo\" with its referenceIndex). Describe only the camera move in that shot's prompt (slow push-in, drift, tilt). Never ask AI to redraw a place, sign, dish or product that a real photo shows. All other shots are normal AI shots with no referenceIndex.",
   ].join("\n");
   const user = [
     `Style: ${req.style}`,

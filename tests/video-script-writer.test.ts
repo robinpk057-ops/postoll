@@ -11,6 +11,11 @@ const req: PlanRequest = {
 const json = (o: unknown) => "Here you go:\n```json\n" + JSON.stringify(o) + "\n```";
 
 describe("script writer", () => {
+  it("tells the model to use every real photo as a photo shot and allows motion in the format", () => {
+    const p = buildPrompt(req);
+    expect(p.system).toContain("MUST appear in exactly one shot");
+    expect(p.system).toContain('"motion"?: "photo"');
+  });
   it("puts the locked facts verbatim in the prompt", () => {
     const p = buildPrompt(req);
     expect(p.user).toContain("name: Spice Garden");
