@@ -4,7 +4,7 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import { buildAss, buildFfmpegArgs } from "../lib/video-studio/edit-plan.ts";
+import { buildAss, buildEndCardAss, buildEndCardArgs, buildFfmpegArgs } from "../lib/video-studio/edit-plan.ts";
 
 const BASE = (process.env.POSTOLL_BASE_URL || "").replace(/\/$/, "");
 const SECRET = process.env.POSTOLL_CRON_SECRET || "";
@@ -39,9 +39,18 @@ try {
   if (plan.voice?.path) { const f = join(dir, "voice.mp3"); await download(plan.voice.path, f); plan.voice.path = f; }
   if (plan.music?.path) { const f = join(dir, "music.mp3"); await download(plan.music.path, f); plan.music.path = f; }
 
+  const fontsDir = process.env.FONTS_DIR || join(process.cwd(), "assets", "fonts");
+  if (plan.endCard?.lines?.length) {
+    const cardAss = join(dir, "endcard.ass");
+    const cardOut = join(dir, "endcard.mp4");
+    writeFileSync(cardAss, buildEndCardAss(plan.endCard, plan.width, plan.height));
+    const cr = spawnSync("ffmpeg", buildEndCardArgs(plan.endCard, { width: plan.width, height: plan.height, fps: plan.fps, assPath: cardAss, fontsDir, outPath: cardOut }), { stdio: ["ignore", "inherit", "inherit"] });
+    if (cr.status !== 0 || !existsSync(cardOut)) throw new Error(`endcard_exit_${cr.status}`);
+    plan.clips.push({ path: cardOut, inSec: 0, outSec: plan.endCard.seconds, hasAudio: false });
+  }
+
   const assPath = join(dir, "captions.ass");
   writeFileSync(assPath, buildAss(plan));
-  const fontsDir = process.env.FONTS_DIR || join(process.cwd(), "assets", "fonts");
   const outPath = join(dir, "final.mp4");
   const build = buildFfmpegArgs(plan, { assPath, fontsDir, outPath });
   const args = build.args ?? build;

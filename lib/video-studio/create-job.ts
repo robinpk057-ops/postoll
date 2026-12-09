@@ -8,6 +8,7 @@
 import { computeSchedule } from "./job-states";
 import { planVideo, type PlanDeps, type PlanRequest, type PlanResult } from "./planner";
 import { VIDEO_CAP_USD } from "./budget";
+import { endCardLines } from "./locked-facts";
 
 export interface NewJobRow {
   user_id: string;
@@ -82,7 +83,14 @@ export async function createVideoJob(deps: CreateJobDeps, input: CreateJobInput)
     style: input.request.style,
     tier,
     total_seconds: Math.round(input.request.totalSeconds),
-    plan: { script: planned.script, facts: input.request.facts, voiceMode: input.request.voiceMode, estimateUsd: planned.estimateUsd },
+    plan: {
+      script: planned.script,
+      facts: input.request.facts,
+      voiceMode: input.request.voiceMode,
+      estimateUsd: planned.estimateUsd,
+      // The closing card is drawn by the editor, only from what the user typed.
+      ...(endCardLines(input.request.facts).length ? { endCard: { lines: endCardLines(input.request.facts), seconds: 2.5 } } : {}),
+    },
     scheduled_for: input.scheduledFor.toISOString(),
     start_at: schedule.startAt.toISOString(),
     qc_deadline_at: schedule.qcDeadlineAt.toISOString(),

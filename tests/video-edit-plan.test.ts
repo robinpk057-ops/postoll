@@ -46,3 +46,28 @@ describe("edit plan", () => {
     expect(ass).toContain("Dialogue: 0,0:00:01.00");
   });
 });
+
+import { buildEndCardArgs, buildEndCardAss } from "../lib/video-studio/edit-plan";
+import { buildBasicEditPlan } from "../lib/video-studio/basic-plan";
+
+describe("end card", () => {
+  const card = { lines: ["Spice Garden", "12 MG Road, Kochi", "+91 98765 43210"], seconds: 2.5 };
+  it("draws each locked line exactly, name first and larger", () => {
+    const ass = buildEndCardAss(card, 1080, 1920);
+    expect(ass).toContain("Spice Garden");
+    expect(ass).toContain("12 MG Road, Kochi");
+    expect(ass).toContain("+91 98765 43210");
+    expect(ass.indexOf("Dialogue: 0,0:00:00.15,0:00:02.50,Name")).toBeGreaterThan(-1);
+    expect(ass.match(/,Info,/g)?.length).toBe(2);
+  });
+  it("renders a silent clip of the right length and size", () => {
+    const args = buildEndCardArgs(card, { width: 1080, height: 1920, fps: 30, assPath: "c.ass", fontsDir: "fonts", outPath: "o.mp4" });
+    expect(args.join(" ")).toContain("s=1080x1920");
+    expect(args).toContain("-an");
+    expect(args[args.indexOf("-t") + 1]).toBe("2.5");
+  });
+  it("is carried from the job plan into the edit plan", () => {
+    const plan = buildBasicEditPlan([{ idx: 0, seconds: 5, output_url: "https://x/a.mp4" }], { endCard: card });
+    expect(plan?.endCard?.lines).toEqual(card.lines);
+  });
+});
