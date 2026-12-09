@@ -54,7 +54,6 @@ export function checkTextAgainstFacts(text: string, facts: LockedFact[]): FactIs
   for (const fact of facts) {
     const fw = words(fact.value).map(strip).filter(Boolean);
     if (!fw.length) continue;
-    const exact = text.includes(fact.value);
 
     if (fact.kind === "phone" || fact.kind === "price") {
       const digits = fact.value.replace(/\D/g, "");
@@ -69,8 +68,6 @@ export function checkTextAgainstFacts(text: string, facts: LockedFact[]): FactIs
       }
       continue;
     }
-    if (exact) continue;
-
     // Slide a window of the same word count over the text and flag near misses.
     for (let i = 0; i + fw.length <= toks.length; i++) {
       const win = toks.slice(i, i + fw.length).join(" ");

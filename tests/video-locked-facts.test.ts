@@ -26,6 +26,10 @@ describe("locked facts", () => {
     const r = checkTextAgainstFacts("Call +91 98765 43211 now", facts);
     expect(r[0]?.reason).toBe("digits_changed");
   });
+  it("still flags a typo when the correct name also appears elsewhere", () => {
+    const r = checkTextAgainstFacts("Spice Garden biryani\nVisit Spise Garden today", facts);
+    expect(r.length).toBe(1);
+  });
   it("ignores unrelated text", () => {
     expect(checkTextAgainstFacts("Fresh biryani every day", facts)).toEqual([]);
   });
