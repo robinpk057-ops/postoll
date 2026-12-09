@@ -10,7 +10,7 @@ import { planVideo, type PlanDeps, type PlanRequest, type PlanResult } from "./p
 import { VIDEO_CAP_USD } from "./budget";
 import { endCardLines } from "./locked-facts";
 import { accentFor, pickStylePack } from "./style-packs";
-import { assetBrief, chooseAssetsForVideo, pickCutaways, type BrandAsset } from "./brand-kit";
+import { assetBrief, chooseAssetsForVideo, orderedAssets, pickCutaways, type BrandAsset } from "./brand-kit";
 import type { LockedFact } from "./locked-facts";
 
 export interface NewJobRow {
@@ -80,7 +80,7 @@ export async function createVideoJob(deps: CreateJobDeps, input: CreateJobInput)
   let cutawayUrls: string[] = [];
   if (input.brand) {
     const chosen = chooseAssetsForVideo(input.brand.assets);
-    const picked = [chosen.feature, chosen.place].filter((a): a is BrandAsset => a !== null);
+    const picked = orderedAssets(chosen);
     referenceUrls = picked.map((a) => a.url);
     usedAssetIds = picked.map((a) => a.id);
     // More real photos become quick cutaways between the cuts.

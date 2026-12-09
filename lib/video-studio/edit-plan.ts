@@ -109,6 +109,28 @@ export function validatePlan(p: EditPlan): string[] {
   return errs;
 }
 
+/**
+ * Real files can be a little shorter than planned. Cutting past the end of a file leaves an empty
+ * clip, which ends the whole picture early. Given each file's real length, squeeze that file's cuts
+ * to fit (keeping their order and proportions) and shorten any join that no longer fits.
+ */
+export function fitClipsToDurations(p: EditPlan, real: Record<string, number>): EditPlan {
+  const maxOut: Record<string, number> = {};
+  for (const c of p.clips) if (!c.still) maxOut[c.path] = Math.max(maxOut[c.path] ?? 0, c.outSec);
+  const clips = p.clips.map((c) => {
+    const dur = real[c.path];
+    if (c.still || !dur || !(maxOut[c.path] > dur - 0.05)) return c;
+    const k = Math.max(0.1, dur - 0.08) / maxOut[c.path];
+    return { ...c, inSec: Number((c.inSec * k).toFixed(3)), outSec: Number((c.outSec * k).toFixed(3)) };
+  });
+  const transitions = clips.slice(1).map((_, i) => {
+    const t = p.transitions?.[i] ?? SAME_SCENE_FADE;
+    const shorter = Math.min(clips[i].outSec - clips[i].inSec, clips[i + 1].outSec - clips[i + 1].inSec);
+    return t.seconds < shorter * 0.5 ? t : { ...t, seconds: Number(Math.max(0.03, shorter * 0.35).toFixed(3)) };
+  });
+  return { ...p, clips, transitions };
+}
+
 export function resolvedTransitions(p: EditPlan): EditTransition[] {
   return p.clips.slice(1).map((_, i) => p.transitions?.[i] ?? SAME_SCENE_FADE);
 }

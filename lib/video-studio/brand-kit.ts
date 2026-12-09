@@ -31,27 +31,37 @@ export function pickLeastUsed(assets: BrandAsset[], kinds: AssetKind[]): BrandAs
 export interface VideoAssets {
   /** The featured dish or product for this video, if the kit has any. */
   feature: BrandAsset | null;
-  /** The place shot (exterior or interior), if the kit has any. */
+  /** The outside of the place, if the kit has one. */
   place: BrandAsset | null;
+  /** A photo inside the place (counter, kitchen, seating), if the kit has one. */
+  inside: BrandAsset | null;
 }
 
 /**
- * One featured dish or product (rotating) plus one place shot (rotating) per video.
- * Same input always gives the same answer, so a retry never changes the video.
+ * One featured dish or product, one outside photo and one inside photo per video, each the
+ * least used so far. Same input always gives the same answer, so a retry never changes the video.
  */
 export function chooseAssetsForVideo(assets: BrandAsset[]): VideoAssets {
   return {
     feature: pickLeastUsed(assets, ["dish", "product"]),
-    place: pickLeastUsed(assets, ["exterior", "interior"]),
+    place: pickLeastUsed(assets, ["exterior"]),
+    inside: pickLeastUsed(assets, ["interior"]),
   };
 }
 
-/** Prompt lines that tell the script writer what is available, using the user's exact labels. */
+/** The chosen photos in the order the script writer sees them (index 0, 1, 2). */
+export function orderedAssets(v: VideoAssets): BrandAsset[] {
+  return [v.feature, v.place, v.inside].filter((a): a is BrandAsset => a !== null);
+}
+
+/** Prompt lines that tell the script writer what each photo shows, using the user's exact labels. */
 export function assetBrief(v: VideoAssets): string {
-  const lines: string[] = [];
-  if (v.feature) lines.push(`Featured ${v.feature.kind}: ${v.feature.label ?? "(unnamed)"} (use real photo index 0).`);
-  if (v.place) lines.push(`Place shot: ${v.place.kind} of the business (use real photo index ${v.feature ? 1 : 0}).`);
-  return lines.join("\n");
+  return orderedAssets(v)
+    .map((a, i) => {
+      const what = a.kind === "dish" || a.kind === "product" ? `Featured ${a.kind}` : a.kind === "interior" ? "Inside the place" : "Outside of the place";
+      return `Photo ${i}: ${what}${a.label ? `: ${a.label}` : ""} (use referenceIndex ${i}).`;
+    })
+    .join("\n");
 }
 
 /**

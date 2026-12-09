@@ -40,6 +40,7 @@ export function headlineParts(text: string): Headline["parts"] {
 }
 
 const MIN_CUT = 0.45;
+const MAX_STILL_SEC = 2.4;
 
 /**
  * Turns each finished shot into several quick cuts (different framings of the same shot), and
@@ -56,8 +57,10 @@ export function buildMontage(ordered: PlanShot[], recipe: EditRecipe, cutaways: 
 
   ordered.forEach((s, segIdx) => {
     const still = s.shot_type === "image_motion";
-    const n = Math.max(1, Math.floor(s.seconds / Math.max(MIN_CUT, between(recipe.cutSec))));
-    const len = s.seconds / n;
+    // A photo is never held long: a still on screen for many seconds is what makes a video feel static.
+    const seconds = still ? Math.min(s.seconds, MAX_STILL_SEC) : s.seconds;
+    const n = Math.max(1, Math.floor(seconds / Math.max(MIN_CUT, between(recipe.cutSec))));
+    const len = seconds / n;
     for (let k = 0; k < n; k++) {
       // Alternate a wide framing and a punch-in, moving the focus each time.
       const punchIn = k % 2 === 1 || (still && n > 1);

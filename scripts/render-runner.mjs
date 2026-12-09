@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { buildAss, buildEndCardAss, buildEndCardArgs, buildFfmpegArgs } from "../lib/video-studio/edit-plan.ts";
+import { buildAss, buildEndCardAss, buildEndCardArgs, buildFfmpegArgs, fitClipsToDurations } from "../lib/video-studio/edit-plan.ts";
 
 const BASE = (process.env.POSTOLL_BASE_URL || "").replace(/\/$/, "");
 const SECRET = process.env.POSTOLL_CRON_SECRET || "";
@@ -41,6 +41,15 @@ try {
     if (!fetched.has(c.path)) { const f = join(dir, `clip${n++}.${c.still ? "jpg" : "mp4"}`); await download(c.path, f); fetched.set(c.path, f); }
     c.path = fetched.get(c.path);
   }
+  // Real clip lengths can be shorter than planned; fit the cuts so none lands past the end of a file.
+  const real = {};
+  for (const f of new Set(plan.clips.filter((c) => !c.still).map((c) => c.path))) {
+    const pr = spawnSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", f], { encoding: "utf8" });
+    const d = parseFloat(String(pr.stdout).trim());
+    if (Number.isFinite(d) && d > 0) real[f] = d;
+  }
+  const fitted = fitClipsToDurations(plan, real);
+  plan.clips = fitted.clips; plan.transitions = fitted.transitions;
   if (plan.voice?.path) { const f = join(dir, "voice.mp3"); await download(plan.voice.path, f); plan.voice.path = f; }
   if (plan.music?.path) { const f = join(dir, "music.mp3"); await download(plan.music.path, f); plan.music.path = f; }
 

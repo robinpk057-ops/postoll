@@ -99,7 +99,7 @@ describe("createVideoJob with a brand kit", () => {
     expect(job.plan.stylePack).toBe("food");
     expect(job.plan.theme.accent).toBe("E11D48");
     expect(job.plan.endCard.lines).toEqual(["Spice Garden", "12 MG Road, Kochi"]);
-    expect(used).toEqual([["d2", "e1", "d1"]]); // feature, place, then one cutaway photo
+    expect(used).toEqual([["d2", "e1", "d1"]]); // feature, outside photo, then one cutaway photo
   });
   it("does not mark photos used when the job could not be saved", async () => {
     const used: string[][] = [];

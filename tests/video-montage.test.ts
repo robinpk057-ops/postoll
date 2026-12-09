@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildBasicEditPlan } from "../lib/video-studio/basic-plan";
-import { totalDuration, validatePlan } from "../lib/video-studio/edit-plan";
+import { fitClipsToDurations, totalDuration, validatePlan } from "../lib/video-studio/edit-plan";
 import { pickRecipe, RECIPES, seededRandom } from "../lib/video-studio/edit-recipes";
 import { pickCutaways } from "../lib/video-studio/brand-kit";
 
@@ -57,6 +57,24 @@ describe("montage edit", () => {
     const plan = buildBasicEditPlan(shots, { stylePack: "food", seed: "s", script: { shots: [{}, {}, { overlayText: "Fresh Chai" }] } })!;
     expect(plan.headlines).toHaveLength(1);
     expect(plan.headlines![0].atSec).toBeGreaterThan(8);
+  });
+});
+
+describe("photo length and short files", () => {
+  it("never holds a photo shot longer than about 2.4 seconds", () => {
+    const plan = buildBasicEditPlan([{ idx: 0, seconds: 6, output_url: "https://x/p.png", shot_type: "image_motion" }], { stylePack: "food", seed: "s" })!;
+    expect(plan.clips.reduce((a, c) => a + (c.outSec - c.inSec), 0)).toBeLessThanOrEqual(2.41);
+  });
+  it("squeezes cuts to fit when a clip file is shorter than planned, so no cut lands past its end", () => {
+    const plan = buildBasicEditPlan([{ idx: 0, seconds: 5, output_url: "https://x/a.mp4" }, { idx: 1, seconds: 5, output_url: "https://x/b.mp4" }], { stylePack: "food", seed: "job-1" })!;
+    const fit = fitClipsToDurations(plan, { "https://x/a.mp4": 4.0, "https://x/b.mp4": 5.0 });
+    for (const c of fit.clips.filter((c) => c.path === "https://x/a.mp4")) expect(c.outSec).toBeLessThanOrEqual(4.0);
+    for (const c of fit.clips.filter((c) => c.path === "https://x/b.mp4")) expect(c.outSec).toBeLessThanOrEqual(5.0);
+    expect(validatePlan(fit)).toEqual([]);
+  });
+  it("leaves clips alone when the files are long enough", () => {
+    const plan = buildBasicEditPlan([{ idx: 0, seconds: 5, output_url: "https://x/a.mp4" }], { stylePack: "food", seed: "s" })!;
+    expect(fitClipsToDurations(plan, { "https://x/a.mp4": 5.3 }).clips).toEqual(plan.clips);
   });
 });
 

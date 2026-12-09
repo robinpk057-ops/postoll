@@ -19,18 +19,24 @@ describe("brand kit rotation", () => {
     expect(pickLeastUsed(assets, ["dish"])?.id).toBe("d1");
     expect(pickLeastUsed([...assets].reverse(), ["dish"])?.id).toBe("d1");
   });
-  it("chooses one featured dish and one place shot", () => {
+  it("chooses one featured dish, one outside photo and one inside photo", () => {
     const v = chooseAssetsForVideo([a("d1", "dish", "Chicken Biryani"), a("e1", "exterior", null), a("i1", "interior", null, 3), a("l1", "logo", null)]);
     expect(v.feature?.id).toBe("d1");
     expect(v.place?.id).toBe("e1");
+    expect(v.inside?.id).toBe("i1");
   });
   it("returns nulls when the kit has no matching photos", () => {
-    expect(chooseAssetsForVideo([a("l1", "logo", null)])).toEqual({ feature: null, place: null });
+    expect(chooseAssetsForVideo([a("l1", "logo", null)])).toEqual({ feature: null, place: null, inside: null });
   });
   it("briefs the writer with the user's exact dish name", () => {
     const v = chooseAssetsForVideo([a("d1", "dish", "Chicken Biryani"), a("e1", "exterior", null)]);
     const brief = assetBrief(v);
     expect(brief).toContain("Chicken Biryani");
-    expect(brief).toContain("photo index 1");
+    expect(brief).toContain("referenceIndex 1");
+  });
+  it("tells the writer what each place photo shows", () => {
+    const brief = assetBrief(chooseAssetsForVideo([a("e1", "exterior", "shop front with customers"), a("i1", "interior", "behind the counter, the tea maker at work")]));
+    expect(brief).toContain("Photo 0: Outside of the place: shop front with customers");
+    expect(brief).toContain("Photo 1: Inside the place: behind the counter, the tea maker at work");
   });
 });
