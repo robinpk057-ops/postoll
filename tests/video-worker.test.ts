@@ -119,7 +119,7 @@ describe("video worker qc step", () => {
     expect(msg).toContain("moved to rendering");
     expect(state.job.status).toBe("rendering");
     const edit = (state.job.plan as { edit: { clips: unknown[] } }).edit;
-    expect(edit.clips).toHaveLength(2);
+    expect(edit.clips.length).toBeGreaterThanOrEqual(2);
   });
   it("sends the job back to generating if a clip is missing", async () => {
     const { deps, state } = setup([shot(0, { status: "done", output_url: "https://store/a.mp4" }), shot(1, { status: "done", output_url: null })]);

@@ -130,7 +130,7 @@ export async function advanceJob(deps: WorkerDeps, job: WorkerJob): Promise<stri
     // Placeholder QC: every video shot must have a stored clip. Automatic checks
     // (broken frames, drift, black frames) are added in a later step.
     const done = await deps.listShots(job.id);
-    const plan = buildBasicEditPlan(done, job.plan ?? {});
+    const plan = buildBasicEditPlan(done, { ...(job.plan ?? {}), seed: job.id });
     if (!plan) {
       // A shot lost its clip: send the job back to generation for that shot.
       for (const s of done) if (!s.output_url) await deps.updateShot(s.id, { status: "failed", last_error: "missing_clip_at_qc" });

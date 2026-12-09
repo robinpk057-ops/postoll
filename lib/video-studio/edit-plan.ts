@@ -14,9 +14,13 @@ export interface EditClip {
   still?: boolean;
   /** Slow push-in (or pull-out) over the clip: scale factor from -> to, e.g. 1.0 -> 1.1. */
   zoom?: { from: number; to: number };
+  /** Where the zoom is centred, 0..1 across and down (default 0.5, 0.5). Gives a different angle on the same shot. */
+  focus?: { x: number; y: number };
 }
 
-export type TransitionKind = "fade" | "smoothleft" | "smoothright" | "wipeleft" | "dissolve" | "fadeblack" | "slideleft";
+export type TransitionKind =
+  | "fade" | "smoothleft" | "smoothright" | "wipeleft" | "wiperight" | "dissolve" | "fadeblack"
+  | "slideleft" | "slideright" | "slideup" | "circleopen" | "pixelize" | "hblur";
 
 export interface EditTransition {
   kind: TransitionKind;
@@ -163,10 +167,12 @@ const f = (n: number): string => Number(n.toFixed(3)).toString();
 
 /** Per-frame zoom between two scale factors, centred. Empty when the clip has no zoom. */
 function zoomFilter(c: EditClip, p: EditPlan): string {
-  if (!c.zoom || c.zoom.from === c.zoom.to) return "";
+  if (!c.zoom || (c.zoom.from === c.zoom.to && c.zoom.from === 1)) return "";
   const frames = Math.max(1, Math.round((c.outSec - c.inSec) * p.fps));
   const z = `${f(c.zoom.from)}+(${f(c.zoom.to - c.zoom.from)})*on/${frames}`;
-  return `,zoompan=z='${z}':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=${p.width}x${p.height}:fps=${p.fps}`;
+  const fx = Math.min(1, Math.max(0, c.focus?.x ?? 0.5));
+  const fy = Math.min(1, Math.max(0, c.focus?.y ?? 0.5));
+  return `,zoompan=z='${z}':d=1:x='(iw-iw/zoom)*${f(fx)}':y='(ih-ih/zoom)*${f(fy)}':s=${p.width}x${p.height}:fps=${p.fps}`;
 }
 
 export interface FfmpegBuild {

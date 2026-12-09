@@ -10,7 +10,7 @@ import { planVideo, type PlanDeps, type PlanRequest, type PlanResult } from "./p
 import { VIDEO_CAP_USD } from "./budget";
 import { endCardLines } from "./locked-facts";
 import { accentFor, pickStylePack } from "./style-packs";
-import { assetBrief, chooseAssetsForVideo, type BrandAsset } from "./brand-kit";
+import { assetBrief, chooseAssetsForVideo, pickCutaways, type BrandAsset } from "./brand-kit";
 import type { LockedFact } from "./locked-facts";
 
 export interface NewJobRow {
@@ -77,11 +77,16 @@ export async function createVideoJob(deps: CreateJobDeps, input: CreateJobInput)
   let request = input.request;
   let referenceUrls = input.referenceUrls;
   let usedAssetIds: string[] = [];
+  let cutawayUrls: string[] = [];
   if (input.brand) {
     const chosen = chooseAssetsForVideo(input.brand.assets);
     const picked = [chosen.feature, chosen.place].filter((a): a is BrandAsset => a !== null);
     referenceUrls = picked.map((a) => a.url);
     usedAssetIds = picked.map((a) => a.id);
+    // More real photos become quick cutaways between the cuts.
+    const extra = pickCutaways(input.brand.assets, usedAssetIds, 4);
+    cutawayUrls = extra.map((a) => a.url);
+    usedAssetIds = [...usedAssetIds, ...extra.map((a) => a.id)];
     request = {
       ...request,
       facts: input.brand.facts,
@@ -118,6 +123,7 @@ export async function createVideoJob(deps: CreateJobDeps, input: CreateJobInput)
       estimateUsd: planned.estimateUsd,
       musicPrompt: `Instrumental background music only, no vocals, no lyrics, for a short vertical social video. Style: ${pack.musicHint}. Mood: ${planned.script.musicMood || "warm and upbeat"}. Steady groove, clean and polished.`,
       stylePack: pack.id,
+      ...(cutawayUrls.length ? { cutaways: cutawayUrls } : {}),
       theme: { accent },
       grade: pack.grade,
       // The closing card is drawn by the editor, only from what the user typed.

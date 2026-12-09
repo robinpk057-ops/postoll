@@ -73,15 +73,15 @@ describe("end card", () => {
 });
 
 describe("headlines and zoom", () => {
-  it("turns shot overlay text into timed two-colour headlines and alternates zoom", () => {
+  it("turns shot overlay text into timed two-colour headlines and gives every cut a zoom", () => {
     const plan = buildBasicEditPlan(
       [{ idx: 0, seconds: 4, output_url: "https://x/a.mp4" }, { idx: 1, seconds: 4, output_url: "https://x/b.mp4" }],
       { script: { shots: [{ overlayText: "Fresh Biryani" }, {}] } },
     );
     expect(plan?.headlines).toHaveLength(1);
     expect(plan?.headlines?.[0].parts).toEqual([{ text: "Fresh", accent: false }, { text: "Biryani", accent: true }]);
-    expect(plan?.clips[0].zoom).toEqual({ from: 1.0, to: 1.1 });
-    expect(plan?.clips[1].zoom).toEqual({ from: 1.1, to: 1.0 });
+    expect(plan?.headlines?.[0].atSec).toBe(0.25);
+    expect(plan?.clips.every((c) => c.zoom !== undefined)).toBe(true);
   });
   it("writes the headline into the caption file with the accent colour", () => {
     const base = { width: 1080, height: 1920, fps: 30, clips: [{ path: "a.mp4", inSec: 0, outSec: 4, hasAudio: false }] };

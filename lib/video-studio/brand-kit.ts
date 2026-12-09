@@ -53,3 +53,12 @@ export function assetBrief(v: VideoAssets): string {
   if (v.place) lines.push(`Place shot: ${v.place.kind} of the business (use real photo index ${v.feature ? 1 : 0}).`);
   return lines.join("\n");
 }
+
+/**
+ * Extra real photos for quick cutaways: the least-used photos not already chosen as the feature
+ * or place shot, up to `max`. Rotates fairly like the main picks.
+ */
+export function pickCutaways(assets: BrandAsset[], excludeIds: string[], max = 4): BrandAsset[] {
+  const pool = assets.filter((a) => !excludeIds.includes(a.id) && a.kind !== "logo");
+  return [...pool].sort(byFairness).slice(0, Math.max(0, max));
+}

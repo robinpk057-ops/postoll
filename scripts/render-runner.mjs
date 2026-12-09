@@ -36,7 +36,11 @@ mkdirSync(dir, { recursive: true });
 try {
   const plan = structuredClone(job.edit);
   let n = 0;
-  for (const c of plan.clips) { const f = join(dir, `clip${n++}.${c.still ? "jpg" : "mp4"}`); await download(c.path, f); c.path = f; }
+  const fetched = new Map(); // one download per file, even when a shot is cut into several clips
+  for (const c of plan.clips) {
+    if (!fetched.has(c.path)) { const f = join(dir, `clip${n++}.${c.still ? "jpg" : "mp4"}`); await download(c.path, f); fetched.set(c.path, f); }
+    c.path = fetched.get(c.path);
+  }
   if (plan.voice?.path) { const f = join(dir, "voice.mp3"); await download(plan.voice.path, f); plan.voice.path = f; }
   if (plan.music?.path) { const f = join(dir, "music.mp3"); await download(plan.music.path, f); plan.music.path = f; }
 
