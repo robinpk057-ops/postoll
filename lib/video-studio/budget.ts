@@ -66,7 +66,7 @@ export function dailyCaps(env: Record<string, string | undefined> = process.env)
     return Number.isFinite(n) && n > 0 ? n : fallback;
   };
   return {
-    userDayCapUsd: num(env.VIDEO_USER_DAILY_CAP_USD, 6),
-    globalDayCapUsd: num(env.VIDEO_GLOBAL_DAILY_CAP_USD, 25),
+    userDayCapUsd: num(env.VIDEO_USER_DAILY_CAP_USD, 4),
+    globalDayCapUsd: num(env.VIDEO_GLOBAL_DAILY_CAP_USD, 10),
   };
 }

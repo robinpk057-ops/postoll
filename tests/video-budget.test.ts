@@ -38,10 +38,10 @@ describe("budget guard", () => {
     expect(checkBudget({ ...base, nextCostUsd: -1 }).ok).toBe(false);
   });
   it("reads daily caps from env with safe defaults", () => {
-    expect(dailyCaps({})).toEqual({ userDayCapUsd: 6, globalDayCapUsd: 25 });
+    expect(dailyCaps({})).toEqual({ userDayCapUsd: 4, globalDayCapUsd: 10 });
     expect(dailyCaps({ VIDEO_USER_DAILY_CAP_USD: "3", VIDEO_GLOBAL_DAILY_CAP_USD: "abc" })).toEqual({
       userDayCapUsd: 3,
-      globalDayCapUsd: 25,
+      globalDayCapUsd: 10,
     });
   });
 });
