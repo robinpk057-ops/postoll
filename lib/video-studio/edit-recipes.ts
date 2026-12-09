@@ -26,7 +26,7 @@ export interface EditRecipe {
 
 export const RECIPES: Record<string, EditRecipe> = {
   // Street food, cafes, restaurants: quick cuts, slides and zoom punches.
-  "fast-food": { id: "fast-food", cutSec: [0.8, 1.4], cutawayEvery: 3, cutawaySec: [0.8, 1.2], transitions: ["slideleft", "slideright", "wiperight", "wipeleft", "smoothleft", "circleopen", "slideup"], transitionSec: [0.12, 0.22], punch: [1.22, 1.4], cutBeats: [2, 3], flash: true },
+  "fast-food": { id: "fast-food", cutSec: [0.8, 1.4], cutawayEvery: 3, cutawaySec: [0.8, 1.2], transitions: ["slideleft", "slideright", "wiperight", "wipeleft", "smoothleft", "circleopen", "slideup"], transitionSec: [0.12, 0.22], punch: [1.22, 1.4], cutBeats: [1, 2], flash: true },
   // Gym, sport, tech launches: very fast, hard rhythm.
   energetic: { id: "energetic", cutSec: [0.5, 1.0], cutawayEvery: 2, cutawaySec: [0.5, 0.9], transitions: ["slideleft", "slideright", "wipeleft", "wiperight", "pixelize", "hblur"], transitionSec: [0.1, 0.18], punch: [1.25, 1.45], cutBeats: [1, 2], flash: true },
   // Luxury, wellness: slower, soft transitions.
