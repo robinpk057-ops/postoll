@@ -1,0 +1,117 @@
+/**
+ * Creates a video job: plan and check first, then charge credits, then save.
+ * Pure core with injected dependencies. Rules:
+ *  - nothing is charged until the plan has passed every check
+ *  - the same idempotency key never creates a second job
+ *  - every charge has its own reference, so a failed save refunds exactly that charge
+ */
+import { computeSchedule } from "./job-states";
+import { planVideo, type PlanDeps, type PlanRequest, type PlanResult } from "./planner";
+import { VIDEO_CAP_USD } from "./budget";
+
+export interface NewJobRow {
+  user_id: string;
+  style: string;
+  tier: "standard" | "premium";
+  total_seconds: number;
+  plan: Record<string, unknown>;
+  scheduled_for: string;
+  start_at: string;
+  qc_deadline_at: string;
+  deadline_at: string;
+  idempotency_key: string;
+  credit_ref: string;
+  credits_charged: number;
+  cost_cap_usd: number;
+}
+
+export interface NewShotRow {
+  idx: number;
+  shot_type: "video";
+  model: string;
+  prompt: string;
+  seconds: number;
+  first_frame_url: string | null;
+}
+
+export interface CreateJobDeps {
+  planDeps: PlanDeps;
+  findJobByKey(userId: string, key: string): Promise<{ id: string } | null>;
+  charge(p: { userId: string; credits: number; ref: string }): Promise<{ ok: true } | { ok: false; available: number }>;
+  refund(p: { userId: string; credits: number; ref: string }): Promise<void>;
+  /** Saves the job and all shots together. "duplicate" = another request with the same key won. */
+  insertJob(job: NewJobRow, shots: NewShotRow[]): Promise<{ id: string } | "duplicate">;
+  newId(): string;
+}
+
+export interface CreateJobInput {
+  userId: string;
+  request: PlanRequest;
+  /** Public URLs of the user's reference images, in the order used by shot.referenceIndex. */
+  referenceUrls: string[];
+  scheduledFor: Date;
+  idempotencyKey: string;
+  reviewMode?: boolean;
+}
+
+export type CreateJobResult =
+  | { ok: true; jobId: string; credits: number; duplicate: boolean }
+  | { ok: false; reason: "plan" | "insufficient_credits" | "save_failed"; messages: string[]; plan?: Extract<PlanResult, { ok: false }>; available?: number };
+
+export async function createVideoJob(deps: CreateJobDeps, input: CreateJobInput): Promise<CreateJobResult> {
+  const key = (input.idempotencyKey ?? "").trim();
+  if (!key) return { ok: false, reason: "plan", messages: ["Missing request key."] };
+
+  const existing = await deps.findJobByKey(input.userId, key);
+  if (existing) return { ok: true, jobId: existing.id, credits: 0, duplicate: true };
+
+  const planned = await planVideo(input.request, deps.planDeps);
+  if (!planned.ok) return { ok: false, reason: "plan", messages: planned.messages, plan: planned };
+
+  const schedule = computeSchedule(input.scheduledFor, { reviewMode: input.reviewMode });
+  const ref = `video:${input.userId}:${key}:${deps.newId()}`;
+
+  const paid = await deps.charge({ userId: input.userId, credits: planned.credits, ref });
+  if (!paid.ok) {
+    return { ok: false, reason: "insufficient_credits", messages: [`Not enough credits (${paid.available} available, ${planned.credits} needed).`], available: paid.available };
+  }
+
+  const tier = input.request.tier === "premium" ? "premium" : "standard";
+  const job: NewJobRow = {
+    user_id: input.userId,
+    style: input.request.style,
+    tier,
+    total_seconds: Math.round(input.request.totalSeconds),
+    plan: { script: planned.script, facts: input.request.facts, voiceMode: input.request.voiceMode, estimateUsd: planned.estimateUsd },
+    scheduled_for: input.scheduledFor.toISOString(),
+    start_at: schedule.startAt.toISOString(),
+    qc_deadline_at: schedule.qcDeadlineAt.toISOString(),
+    deadline_at: schedule.deadlineAt.toISOString(),
+    idempotency_key: key,
+    credit_ref: ref,
+    credits_charged: planned.credits,
+    cost_cap_usd: tier === "premium" ? VIDEO_CAP_USD.premium : VIDEO_CAP_USD.standard,
+  };
+  const shots: NewShotRow[] = planned.script.shots.map((s, idx) => ({
+    idx,
+    shot_type: "video",
+    model: planned.modelId,
+    prompt: s.prompt,
+    seconds: Math.max(1, Math.round(s.seconds)),
+    first_frame_url: s.referenceIndex !== undefined ? input.referenceUrls[s.referenceIndex] ?? null : null,
+  }));
+
+  try {
+    const saved = await deps.insertJob(job, shots);
+    if (saved === "duplicate") {
+      // Another request with the same key won the race: give this charge back.
+      await deps.refund({ userId: input.userId, credits: planned.credits, ref });
+      const winner = await deps.findJobByKey(input.userId, key);
+      return winner ? { ok: true, jobId: winner.id, credits: 0, duplicate: true } : { ok: false, reason: "save_failed", messages: ["Could not save the video. You were not charged."] };
+    }
+    return { ok: true, jobId: saved.id, credits: planned.credits, duplicate: false };
+  } catch {
+    await deps.refund({ userId: input.userId, credits: planned.credits, ref });
+    return { ok: false, reason: "save_failed", messages: ["Could not save the video. You were not charged."] };
+  }
+}
