@@ -241,7 +241,7 @@ export function buildFfmpegArgs(
     if (c.still) args.push("-loop", "1", "-framerate", String(p.fps), "-t", f(c.outSec - c.inSec));
     args.push("-i", c.path);
     vf.push(
-      `[${i}:v]trim=${f(c.inSec)}:${f(c.outSec)},setpts=(PTS-STARTPTS)/${f(c.speed && c.speed > 0 ? c.speed : 1)},scale=${p.width}:${p.height}:flags=lanczos:force_original_aspect_ratio=increase,crop=${p.width}:${p.height},setsar=1,fps=${p.fps}${zoomFilter(c, p)},format=yuv420p[v${i}]`,
+      `[${i}:v]trim=${f(c.inSec)}:${f(c.outSec)},setpts=(PTS-STARTPTS)/${f(c.speed && c.speed > 0 ? c.speed : 1)},scale=${p.width}:${p.height}:flags=lanczos:force_original_aspect_ratio=increase,crop=${p.width}:${p.height},setsar=1,fps=${p.fps}${zoomFilter(c, p)},format=yuv420p,settb=AVTB[v${i}]`,
     );
     af.push(
       c.hasAudio
@@ -261,7 +261,7 @@ export function buildFfmpegArgs(
   groups.forEach((g, gi) => {
     gd.push(g.reduce((a, i) => a + durs[i], 0));
     if (g.length === 1) { gv.push(`v${g[0]}`); ga.push(`a${g[0]}`); return; }
-    vf.push(`${g.map((i) => `[v${i}]`).join("")}concat=n=${g.length}:v=1:a=0[gv${gi}]`);
+    vf.push(`${g.map((i) => `[v${i}]`).join("")}concat=n=${g.length}:v=1:a=0,settb=AVTB,fps=${p.fps}[gv${gi}]`);
     af.push(`${g.map((i) => `[a${i}]`).join("")}concat=n=${g.length}:v=0:a=1[ga${gi}]`);
     gv.push(`gv${gi}`); ga.push(`ga${gi}`);
   });
@@ -270,7 +270,7 @@ export function buildFfmpegArgs(
   let t = gd[0];
   gtr.forEach((x, i) => {
     const off = t - x.seconds;
-    vf.push(`[${cur}][${gv[i + 1]}]xfade=transition=${x.kind}:duration=${f(x.seconds)}:offset=${f(off)}[x${i + 1}]`);
+    vf.push(`[${cur}][${gv[i + 1]}]xfade=transition=${x.kind}:duration=${f(x.seconds)}:offset=${f(off)},settb=AVTB[x${i + 1}]`);
     cur = `x${i + 1}`;
     t = off + gd[i + 1];
   });

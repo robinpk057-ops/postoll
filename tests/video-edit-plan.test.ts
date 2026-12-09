@@ -117,4 +117,11 @@ describe("headlines and zoom", () => {
     expect(durationSec).toBeCloseTo(10 - 0.2, 2);
     expect(validatePlan(p)).toEqual([]);
   });
+  it("puts every clip, group and transition on one common clock (newer ffmpeg refuses mismatched clocks)", () => {
+    const clips = [0, 1, 2, 3].map((i) => ({ path: `c${i}.mp4`, inSec: 0, outSec: 2, hasAudio: false }));
+    const p: EditPlan = { width: 1080, height: 1920, fps: 30, clips, transitions: [{ kind: "cut", seconds: 0 }, { kind: "slideleft", seconds: 0.2 }, { kind: "cut", seconds: 0 }] };
+    const g = buildFfmpegArgs(p, { assPath: "a", fontsDir: "f", outPath: "o.mp4" }).args.join(" ");
+    expect(g.match(/settb=AVTB/g)!.length).toBe(4 + 2 + 1); // 4 clips, 2 concat groups, 1 xfade
+    expect(g).toContain("-t 7.8");
+  });
 });
