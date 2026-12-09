@@ -1,0 +1,48 @@
+import { describe, expect, it } from "vitest";
+import { buildAss, buildFfmpegArgs, totalDuration, validatePlan, type EditPlan } from "../lib/video-studio/edit-plan";
+
+const plan: EditPlan = {
+  width: 1080, height: 1920, fps: 30,
+  clips: [
+    { path: "a.mp4", inSec: 0.1, outSec: 5, hasAudio: false },
+    { path: "b.mp4", inSec: 0, outSec: 5, hasAudio: true },
+    { path: "c.mp4", inSec: 0, outSec: 5, hasAudio: true },
+  ],
+  transitions: [{ kind: "fade", seconds: 0.15 }, { kind: "smoothleft", seconds: 0.5 }],
+  captions: [{ atSec: 0.4, words: [{ text: "Tiny", startSec: 0, endSec: 0.4 }, { text: "crew.", startSec: 0.4, endSec: 1.3 }] }],
+  voice: { path: "v.wav", segments: [{ inSec: 0.26, outSec: 1.62, atSec: 0.4 }] },
+  music: { path: "m.mp3" },
+};
+
+describe("edit plan", () => {
+  it("computes total length after overlaps", () => {
+    expect(totalDuration(plan)).toBeCloseTo(4.9 + 5 + 5 - 0.15 - 0.5, 2);
+  });
+  it("rejects bad plans", () => {
+    expect(validatePlan({ ...plan, clips: [] })).toContain("no clips");
+    expect(validatePlan({ ...plan, transitions: [{ kind: "fade", seconds: 9 }] }).length).toBeGreaterThan(0);
+    expect(() => buildFfmpegArgs({ ...plan, clips: [] }, { assPath: "x", fontsDir: "y", outPath: "z" })).toThrow();
+  });
+  it("builds a graph with one xfade per join, voice, ducked music and loudness", () => {
+    const { args } = buildFfmpegArgs(plan, { assPath: "/tmp/c.ass", fontsDir: "/fonts", outPath: "out.mp4" });
+    const g = args[args.indexOf("-filter_complex") + 1];
+    expect(g.match(/xfade=/g)).toHaveLength(2);
+    expect(g).toContain("sidechaincompress");
+    expect(g).toContain("loudnorm");
+    expect(g).toContain("ass=filename=/tmp/c.ass");
+    expect(args.filter((a) => a === "-i")).toHaveLength(5);
+    expect(args[args.length - 1]).toBe("out.mp4");
+  });
+  it("works without voice, music or captions", () => {
+    const { args } = buildFfmpegArgs({ ...plan, voice: undefined, music: undefined, captions: [] }, { assPath: "x", fontsDir: "y", outPath: "o.mp4" });
+    const g = args[args.indexOf("-filter_complex") + 1];
+    expect(g).not.toContain("sidechaincompress");
+    expect(g).not.toContain("ass=");
+  });
+  it("writes karaoke captions with per-word timing and strips ASS control characters", () => {
+    const ass = buildAss({ ...plan, captions: [{ atSec: 1, words: [{ text: "Hi{x}", startSec: 0, endSec: 0.5 }, { text: "there", startSec: 0.5, endSec: 1 }] }] });
+    expect(ass).toContain("{\\k50}Hi x");
+    expect(ass).toContain("{\\k50}there");
+    expect(ass).toContain("Dialogue: 0,0:00:01.00");
+  });
+});
