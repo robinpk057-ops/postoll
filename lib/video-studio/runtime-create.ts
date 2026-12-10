@@ -45,7 +45,7 @@ async function directorChat(p: { system: string; user: string }): Promise<string
     const res = await fetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
       headers: { "x-api-key": anthropicKey, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-      body: JSON.stringify({ model: process.env.ANTHROPIC_DIRECTOR_MODEL?.trim() || "claude-sonnet-5-5", max_tokens: 1400, temperature: 0.8, system: p.system, messages: [{ role: "user", content: p.user }] }),
+      body: JSON.stringify({ model: process.env.ANTHROPIC_DIRECTOR_MODEL?.trim() || "claude-sonnet-5-5", max_tokens: 4000, system: p.system, messages: [{ role: "user", content: p.user }] }),
     });
     const j = (await res.json().catch(() => ({}))) as { content?: Array<{ type?: string; text?: string }> };
     const t = j.content?.find((c) => c.type === "text")?.text;
@@ -57,7 +57,7 @@ async function directorChat(p: { system: string; user: string }): Promise<string
   const res = await fetch(OPENROUTER_URL, {
     method: "POST",
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ model: process.env.OPENROUTER_DIRECTOR_MODEL?.trim() || "anthropic/claude-sonnet-5.5", temperature: 0.8, max_tokens: 1400, messages: [{ role: "system", content: p.system }, { role: "user", content: p.user }] }),
+    body: JSON.stringify({ model: process.env.OPENROUTER_DIRECTOR_MODEL?.trim() || "anthropic/claude-sonnet-5.5", max_tokens: 4000, messages: [{ role: "system", content: p.system }, { role: "user", content: p.user }] }),
   });
   const j = (await res.json().catch(() => ({}))) as { choices?: Array<{ message?: { content?: string } }> };
   const t = j.choices?.[0]?.message?.content;
@@ -87,7 +87,7 @@ export async function loadBrandKit(userId: string, kitId: string): Promise<Creat
 export function createJobDeps(): CreateJobDeps {
   return {
     planDeps: { writeScript: createScriptWriter(chat) },
-    ...(process.env.VIDEO_DIRECTOR_DISABLED === "1" ? {} : { director: createDirector(directorChat, (m) => console.warn("[video-director]", m)) }),
+    ...(process.env.VIDEO_DIRECTOR_DISABLED === "1" ? {} : (() => { const d = createDirector(directorChat, (m) => console.warn("[video-director]", m)); return { director: d, directorError: d.error }; })()),
     newId: () => randomUUID().slice(0, 8),
 
     async findJobByKey(userId, key) {

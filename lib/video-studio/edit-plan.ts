@@ -197,8 +197,17 @@ export function buildAss(p: EditPlan): string {
   ];
   for (const h of p.headlines ?? []) {
     if (h.lux) {
-      const t = T(h.parts.map((x) => cleanAss(x.text)).join(" ").trim());
-      if (t) lines.push(`Dialogue: 1,${assTime(h.atSec)},${assTime(h.atSec + h.durSec)},Lux,,0,0,0,,{\\fad(600,500)}${t}`);
+      // Viral-style caption: the key word is bigger and in the brand colour. Marked parts win; otherwise,
+      // for lines of three or more words, the longest word (5+ letters) is the key word.
+      const accentC = okHex(p.theme?.accent) ? bgr(p.theme.accent) : "FFC800";
+      const ws = h.parts.flatMap((x) => cleanAss(x.text).split(/\s+/).filter(Boolean).map((w) => ({ w, a: !!x.accent })));
+      if (ws.length >= 3 && !ws.some((x) => x.a)) {
+        let best = -1;
+        ws.forEach((x, i) => { const n = x.w.replace(/[^\p{L}\p{N}]/gu, "").length; if (n >= 5 && (best < 0 || n > ws[best].w.replace(/[^\p{L}\p{N}]/gu, "").length)) best = i; });
+        if (best >= 0) ws[best].a = true;
+      }
+      const t = ws.map((x) => (x.a ? `{\\c&H${accentC}&\\fscx112\\fscy112}${T(x.w)}{\\c&HFFFFFF&\\fscx100\\fscy100}` : T(x.w))).join(" ").trim();
+      if (t) lines.push(`Dialogue: 1,${assTime(h.atSec)},${assTime(h.atSec + h.durSec)},Lux,,0,0,0,,{\\fad(300,400)\\fscx90\\fscy90\\t(0,240,\\fscx100\\fscy100)}${t}`);
       continue;
     }
     const text = h.parts

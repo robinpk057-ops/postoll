@@ -161,8 +161,8 @@ describe("tempo detection", () => {
 describe("music profiles", () => {
   it("asks for the exact tempo and no vocals", () => {
     const m = pickMusic("food", "job-1", "warm and lively");
-    expect(m.bpm).toBe(122);
-    expect(m.prompt).toContain("Exactly 122 BPM");
+    expect(m.bpm).toBe(m.profile.bpm);
+    expect(m.prompt).toContain(`Exactly ${m.profile.bpm} BPM`);
     expect(m.prompt).toContain("no vocals");
     expect(m.prompt).toContain("warm and lively");
   });

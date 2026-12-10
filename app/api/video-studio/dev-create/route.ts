@@ -20,6 +20,8 @@ const schema = z.object({
   scheduledFor: z.string().datetime(),
   idempotencyKey: z.string().min(8).max(120),
   brandKitId: z.string().uuid().optional(),
+  referenceNotes: z.string().max(3500).optional(),
+  recent: z.object({ trend: z.array(z.string()).optional(), look: z.array(z.string()).optional(), type: z.array(z.string()).optional(), rhythm: z.array(z.string()).optional(), music: z.array(z.string()).optional() }).optional(),
 }).strict();
 
 export async function POST(req: NextRequest) {
@@ -37,6 +39,8 @@ export async function POST(req: NextRequest) {
     scheduledFor: new Date(b.scheduledFor),
     idempotencyKey: b.idempotencyKey,
     brand: brand ?? undefined,
+    recent: b.recent,
+    referenceNotes: b.referenceNotes,
   });
   return NextResponse.json(r, { status: r.ok ? 200 : 422 });
 }

@@ -47,7 +47,7 @@ export const MUSIC_PROFILES: Record<string, MusicProfile> = {
   "lofi-tabla": {
     id: "lofi-tabla", bpm: 90,
     base: "Modern lo-fi chill-hop: dusty boom-bap drums, soft tabla fills, warm sub bass, light vinyl texture",
-    leads: ["a mellow bansuri flute hook", "soft Rhodes chords", "a gentle guitar loop"],
+    leads: ["soft Rhodes chords", "a warm piano loop", "a gentle guitar loop"],
     moods: ["calm and warm", "dreamy", "cosy morning"],
     basses: ["a warm sub bass", "a soft round bass"],
   },
@@ -61,7 +61,7 @@ export const MUSIC_PROFILES: Record<string, MusicProfile> = {
   "street-trap": {
     id: "street-trap", bpm: 140,
     base: "Modern Indian street-trap, half-time feel: deep 808 bass, crisp rolling hi-hats, finger snaps, confident and cool",
-    leads: ["a catchy bansuri flute lead", "a dark synth pluck", "a bell melody"],
+    leads: ["a dark synth pluck", "a bell melody", "a sharp synth lead"],
     moods: ["confident", "intense", "cool and sharp"],
     basses: ["a deep 808 bass", "a booming 808 bass"],
   },
@@ -97,14 +97,45 @@ Object.assign(MUSIC_PROFILES, {
     moods: ["serene and warm", "slow and reassuring", "gentle morning"], basses: ["a soft sub bass", "a warm low pad bass"] },
 });
 
+// Modern global sounds modelled on what trends in short videos (no folk or traditional instruments).
+Object.assign(MUSIC_PROFILES, {
+  "viral-trap-brass": { id: "viral-trap-brass", bpm: 130,
+    base: "Hard-hitting modern hip-hop trap beat like trending food and product reels: punchy 808 bass, crisp snares and rolling hi-hats, short brass stabs, a bass-drop impact on beat one",
+    leads: ["short punchy brass stabs", "a dark bell melody", "a sharp synth pluck riff"],
+    moods: ["confident and hungry", "loud and exciting", "cool and aggressive"], basses: ["a deep booming 808 bass", "a heavy sliding 808"] },
+  "clean-pop-dance": { id: "clean-pop-dance", bpm: 124,
+    base: "Polished modern pop-dance like current chart-style reels: tight four-on-the-floor kick, snappy claps, glossy synth chords, bright plucked hook, big clean drop",
+    leads: ["a bright plucked synth hook", "a glossy chord stab riff", "a catchy keys melody"],
+    moods: ["uplifting and bright", "fun and confident", "energetic and clean"], basses: ["a punchy synth bass", "a bouncy sub bass"] },
+  "afro-groove": { id: "afro-groove", bpm: 108,
+    base: "Modern afrobeats-style groove: syncopated log-drum bass, crisp finger snaps, shaker and light percussion, warm plucked guitar, smooth and danceable",
+    leads: ["a plucked guitar riff", "a soft marimba hook", "a glassy keys melody"],
+    moods: ["warm and danceable", "sunny and smooth", "easy and stylish"], basses: ["a bouncing log-drum bass", "a round warm bass"] },
+  "cinematic-impact": { id: "cinematic-impact", bpm: 100,
+    base: "Cinematic commercial beat: a heavy sub-bass hit on beat one, a tight pulsing build, deep impacts and risers, powerful drums, expensive and bold, like a premium brand film",
+    leads: ["tense pulsing strings", "a deep brass swell", "a low synth pulse"],
+    moods: ["bold and premium", "powerful", "dramatic and sleek"], basses: ["a massive sub bass", "a deep hit-and-decay bass"] },
+  "phonk-drive": { id: "phonk-drive", bpm: 130,
+    base: "Modern drift phonk for fast energetic edits: heavy distorted 808 bass, cowbell pattern, tight snares, dark gritty groove",
+    leads: ["a cowbell melody", "a dark synth pluck", "a gritty bell loop"],
+    moods: ["aggressive and cool", "fast and intense", "dark and driving"], basses: ["a distorted 808 bass", "a booming 808 slide"] },
+  "chill-keys-beat": { id: "chill-keys-beat", bpm: 92,
+    base: "Modern chill hip-hop beat: soft boom-bap drums, warm electric piano chords, smooth sub bass, tidy and relaxed but with a clear beat",
+    leads: ["warm Rhodes chords", "a soft piano loop", "a mellow guitar loop"],
+    moods: ["calm and warm", "dreamy", "cosy and easy"], basses: ["a warm sub bass", "a soft round bass"] },
+});
+
+// Traditional or folk instruments are only used if a profile above names them on purpose.
+const NO_FOLK = " No flute, no woodwind, no sitar, no traditional, folk or world instruments.";
+
 const PACK_STYLES: Record<string, string[]> = {
-  food: ["indian-house", "cafe-groove", "tropical-house"],
-  kids: ["bollywood-pop"],
-  fitness: ["chenda-electronic", "street-trap"],
-  tech: ["indian-house", "chenda-electronic"],
-  luxury: ["cinematic-ritual"],
-  wellness: ["lofi-tabla"],
-  default: ["cafe-groove", "indian-house", "tropical-house", "bollywood-pop"],
+  food: ["viral-trap-brass", "cafe-groove", "afro-groove", "clean-pop-dance"],
+  kids: ["clean-pop-dance", "acoustic-sunshine"],
+  fitness: ["phonk-drive", "street-trap", "chenda-electronic"],
+  tech: ["clean-pop-dance", "synth-night", "uplift-corporate"],
+  luxury: ["cinematic-impact", "cinematic-ritual"],
+  wellness: ["chill-keys-beat", "ambient-pulse"],
+  default: ["clean-pop-dance", "cafe-groove", "afro-groove", "viral-trap-brass"],
 };
 
 const RULES = "Instrumental only: no vocals, no spoken words. Start with the beat immediately (no slow intro). A clear steady rhythm a video editor can cut to on the beat, with a strong kick or snare on every beat. Modern, polished, radio-quality production, not a folk or old-style melody. Keep the tempo constant.";
@@ -116,6 +147,7 @@ export function pickMusic(stylePack: string | undefined, seed: string, mood?: st
   const seeded = MUSIC_PROFILES[ids[Math.floor(rnd() * ids.length)]];
   const profile = (forcedProfile && MUSIC_PROFILES[forcedProfile]) || seeded;
   const pick = (a: string[]): string => a[Math.floor(rnd() * a.length)];
-  const prompt = `${profile.base}. Exactly ${profile.bpm} BPM. Lead: ${pick(profile.leads)}. Mood: ${pick(profile.moods)}. Bass: ${pick(profile.basses)}.${mood ? ` Scene mood: ${mood}.` : ""} ${RULES}`;
+  const folk = /bansuri|sitar|tabla|dholak|santoor|nadaswaram|chenda|flute|Bollywood|Indian/i.test(profile.base + profile.leads.join(" "));
+  const prompt = `${profile.base}. Exactly ${profile.bpm} BPM. Lead: ${pick(profile.leads)}. Mood: ${pick(profile.moods)}. Bass: ${pick(profile.basses)}.${mood ? ` Scene mood: ${mood}.` : ""} ${RULES}${folk ? "" : NO_FOLK}`;
   return { profile, prompt, bpm: profile.bpm };
 }

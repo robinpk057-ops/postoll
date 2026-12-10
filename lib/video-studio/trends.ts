@@ -6,7 +6,7 @@
  * a different trend. Pure code: no I/O. Refresh this list from market research regularly.
  * (Dec 2026 research: POV, hands-only ASMR, phone-first cinematic, flat-lay, UGC, documentary.)
  */
-import { OFFER_RE, hash, type ContentKind } from "./style-library";
+import { OFFER_RE, hash, type ContentKind, type Tone } from "./style-library";
 
 export type TextMode = "none" | "quote" | "bold";
 type Fit = ContentKind[] | "*";
@@ -22,6 +22,8 @@ export interface Trend {
   textMode: TextMode;
   /** The editor animates the brand name letter by letter on the closing card. */
   letters: boolean;
+  /** Feeling of the video; picks fonts, looks and rhythms that match it. */
+  tone?: Tone;
   /** Instructions for the script writer: scene plan and camera language. */
   brief: string;
 }
@@ -79,6 +81,14 @@ export const TRENDS: Trend[] = [
     brief: "Offer promo: 4 to 5 scenes that sell the offer. A strong attention-grabbing opening of the product at its best, two quick appetising or useful detail shots, a happy 'enjoying it' moment (hands only), and a bold closing product shot. Quick punchy cuts; each scene carries one short, large label." },
 ];
 
+const TREND_TONE: Record<string, Tone> = {
+  "asmr-macro": "neutral", "whip-pan-journey": "energetic", "pov-hands": "neutral", "speed-ramp": "energetic", "match-cut": "calm", "storefront-reveal": "neutral",
+  "cinematic-quiet": "calm", "product-reveal": "calm", "flat-lay-reveal": "calm", "golden-hour-lifestyle": "calm", "walkthrough-glide": "calm", "before-after": "neutral",
+  "process-steps": "neutral", "behind-the-scenes": "neutral", "unboxing-pov": "neutral", "neon-night": "energetic", "hype-cuts": "energetic", "problem-solution": "neutral",
+  "tips-explainer": "neutral", "lofi-diary": "neutral", "slow-wellness": "calm", "playful-pop": "playful", "offer-countdown": "energetic",
+};
+for (const t of TRENDS) t.tone = TREND_TONE[t.id] ?? "neutral";
+
 /** Same seed gives the same trend; different seeds rotate through the ones that suit the content. Recent ones are skipped. */
 export function pickTrend(stylePack: string, seed: string, recent: string[] = [], kind?: ContentKind, idea?: string): Trend {
   // An offer or launch idea always gets the offer template, whatever the business.
@@ -92,6 +102,14 @@ export function pickTrend(stylePack: string, seed: string, recent: string[] = []
   const fresh = fits.filter((t) => !recent.includes(t.id));
   const pool = fresh.length ? fresh : fits;
   return pool[hash(seed) % pool.length];
+}
+
+/** The closing line the owner asked for in the idea, like "Finish with a coffee quote: Every sip is a small beginning." */
+export function extractQuote(idea: string): string | null {
+  const m = idea.match(/\b(?:quote|tagline|slogan|closing line)\s*:\s*([\s\S]+?)\s*$/i);
+  if (!m) return null;
+  const q = m[1].replace(/^["'\u201c]+|["'\u201d]+$/g, "").replace(/\.$/, "").trim();
+  return q && q.length <= 90 ? q : null;
 }
 
 /** The text rule for this video: a quote asked for in the idea always wins over "none". */

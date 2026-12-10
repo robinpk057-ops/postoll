@@ -42,6 +42,7 @@ export function buildDirectorPrompt(i: DirectorInput): { system: string; user: s
     "Rules for a video that does not feel AI-made:",
     humanFeelBrief(),
     "Never copy a reference's footage, text, logos or music; take only the idea. Never invent facts about the business.",
+    "On-screen words are added later by the editor, never filmed. So 'avoid' and 'humanFeel' describe only what the camera sees and hears; never write rules about text, captions or quotes there, and keep any closing quote line the owner asked for.",
     'Return: {"concept": string, "hook": string, "story": string[], "trend": id, "look": id, "type": id, "rhythm": id, "music": id, "humanFeel": string[], "avoid": string[]}',
     "concept: one sentence. hook: what the first second shows and sounds like. story: 3 to 6 beats. humanFeel: the concrete choices you made so it feels filmed by a person. avoid: what NOT to show.",
   ].join("\n");
@@ -57,13 +58,20 @@ export function buildDirectorPrompt(i: DirectorInput): { system: string; user: s
 }
 
 export function createDirector(chat: DirectorChat, log: (m: string) => void = () => {}) {
-  return async function direct(input: DirectorInput): Promise<DirectorBrief | null> {
-    try {
-      const text = await chat(buildDirectorPrompt(input));
-      return parseBrief(text, allowedFor(input.kind), input.fallback);
-    } catch (e) {
-      log(`director_failed: ${e instanceof Error ? e.message : String(e)}`);
-      return null;
+  let lastError: string | undefined;
+  async function direct(input: DirectorInput): Promise<DirectorBrief | null> {
+    lastError = undefined;
+    // Two tries: a model can occasionally return an empty or cut-off answer.
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        const text = await chat(buildDirectorPrompt(input));
+        return parseBrief(text, allowedFor(input.kind), input.fallback);
+      } catch (e) {
+        lastError = `attempt ${attempt}: ${e instanceof Error ? e.message : String(e)}`.slice(0, 200);
+        log(`director_failed: ${lastError}`);
+      }
     }
-  };
+    return null;
+  }
+  return Object.assign(direct, { error: (): string | undefined => lastError });
 }

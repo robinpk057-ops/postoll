@@ -10,8 +10,8 @@ import { planVideo, type PlanDeps, type PlanRequest, type PlanResult } from "./p
 import { VIDEO_CAP_USD } from "./budget";
 import { endCardLines } from "./locked-facts";
 import { accentFor, pickStylePack } from "./style-packs";
-import { pickTrend, textModeFor, TRENDS } from "./trends";
-import { detectKind, pickKit, typeLookForPlan, LOOKS, TYPE_LOOKS, RHYTHMS } from "./style-library";
+import { pickTrend, textModeFor, extractQuote, TRENDS } from "./trends";
+import { detectKind, pickKit, typeLookForPlan, rotate, KIND_MUSIC, LOOKS, TYPE_LOOKS, RHYTHMS } from "./style-library";
 import { briefForWriter, type DirectorBrief } from "./director/brief";
 import type { DirectorInput } from "./director/director";
 import { listedScenes } from "./script-writer";
@@ -58,6 +58,8 @@ export interface CreateJobDeps {
   markAssetsUsed?(assetIds: string[]): Promise<void>;
   /** The AI Director: decides concept, hook, story and style choices. Returns null on any failure (the seeded pick is used). */
   director?(input: DirectorInput): Promise<DirectorBrief | null>;
+  /** Why the last Director call returned nothing (saved in the plan so a failure is never silent). */
+  directorError?(): string | undefined;
 }
 
 export interface CreateJobInput {
@@ -74,6 +76,8 @@ export interface CreateJobInput {
   referenceNotes?: string;
   /** Notes from trend research for this kind of business. */
   trendNotes?: string[];
+  /** Style ids used in this business's recent videos; the new video avoids repeating them. */
+  recent?: { trend?: string[]; look?: string[]; type?: string[]; rhythm?: string[]; music?: string[] };
 }
 
 export type CreateJobResult =
@@ -111,8 +115,9 @@ export async function createVideoJob(deps: CreateJobDeps, input: CreateJobInput)
   // A trend template decides the kind of video (scene plan, text rule) before the script is written.
   const packForTrend = pickStylePack(request.style, request.idea);
   const kind = detectKind(request.style, request.idea, packForTrend.id);
-  let trend = pickTrend(packForTrend.id, key, [], kind, request.idea);
-  let kit = pickKit(kind, key);
+  const recent = input.recent ?? {};
+  let trend = pickTrend(packForTrend.id, key, recent.trend ?? [], kind, request.idea);
+  let kit = pickKit(kind, key, recent, trend.tone);
   let musicId: string | undefined;
   let directorBrief: DirectorBrief | null = null;
   if (deps.director) {
@@ -121,7 +126,7 @@ export async function createVideoJob(deps: CreateJobDeps, input: CreateJobInput)
       idea: request.idea, kind, totalSeconds: request.totalSeconds, hasRealPhotos: referenceUrls.length > 0,
       businessName: request.facts.find((f) => f.kind === "name")?.value,
       referenceNotes: input.referenceNotes, trendNotes: input.trendNotes,
-      fallback: { trend, kit, music: fallbackMusic },
+      recent, fallback: { trend, kit, music: fallbackMusic },
     });
     if (directorBrief) {
       // The offer template is decided by the idea itself; everything else follows the Director's checked choices.
@@ -135,6 +140,18 @@ export async function createVideoJob(deps: CreateJobDeps, input: CreateJobInput)
       musicId = directorBrief.music;
     }
   }
+  // No-repeat guard: whatever picked them, a style used in the recent videos is swapped for a fresh one that still fits the business.
+  if (trend.id !== "offer-countdown" && recent.trend?.includes(trend.id)) trend = pickTrend(packForTrend.id, key, recent.trend, kind, request.idea);
+  // Tone guard: whatever picked them, the look, font and rhythm must match the feeling of the chosen trend.
+  const tone = trend.tone;
+  if (tone && kit.look.tones && !kit.look.tones.includes(tone)) kit = { ...kit, look: rotate(LOOKS, kind, `${key}:look`, recent.look, tone) };
+  if (tone && kit.type.tones && !kit.type.tones.includes(tone)) kit = { ...kit, type: rotate(TYPE_LOOKS, kind, `${key}:type`, recent.type, tone) };
+  if (tone && kit.rhythm.tones && !kit.rhythm.tones.includes(tone)) kit = { ...kit, rhythm: rotate(RHYTHMS, kind, `${key}:rhythm`, recent.rhythm, tone) };
+  if (recent.look?.includes(kit.look.id)) kit = { ...kit, look: rotate(LOOKS, kind, `${key}:look`, recent.look, tone) };
+  if (recent.type?.includes(kit.type.id)) kit = { ...kit, type: rotate(TYPE_LOOKS, kind, `${key}:type`, recent.type, tone) };
+  if (recent.rhythm?.includes(kit.rhythm.id)) kit = { ...kit, rhythm: rotate(RHYTHMS, kind, `${key}:rhythm`, recent.rhythm, tone) };
+  if (!musicId && recent.music?.length) { const fresh = (KIND_MUSIC[kind] ?? []).filter((id) => !recent.music!.includes(id)); if (fresh.length) musicId = fresh[key.length % fresh.length]; }
+  if (musicId && recent.music?.includes(musicId)) musicId = (KIND_MUSIC[kind] ?? []).find((id) => !recent.music!.includes(id)) ?? musicId;
   const directorText = directorBrief ? briefForWriter(directorBrief, { withStory: listedScenes(request.idea) < 2 }) : "";
   request = { ...request, trendBrief: [trend.brief, directorText].filter(Boolean).join("\n"), textMode: textModeFor(trend, request.idea) };
 
@@ -143,6 +160,13 @@ export async function createVideoJob(deps: CreateJobDeps, input: CreateJobInput)
   const planRequest = endCardLines(request.facts).length ? { ...request, totalSeconds: Math.max(5, request.totalSeconds - cardSec) } : request;
   const planned = await planVideo(planRequest, deps.planDeps);
   if (!planned.ok) return { ok: false, reason: "plan", messages: planned.messages, plan: planned };
+
+  // A quote the owner asked for is always shown: if the writer left it out, it goes on the last shot.
+  if (request.textMode === "quote") {
+    const q = extractQuote(request.idea);
+    const shots = planned.script.shots;
+    if (q && shots.length && !shots.some((s) => s.overlayText)) shots[shots.length - 1] = { ...shots[shots.length - 1], overlayText: q };
+  }
 
   const schedule = computeSchedule(input.scheduledFor, { reviewMode: input.reviewMode });
   const ref = `video:${input.userId}:${key}:${deps.newId()}`;
@@ -172,11 +196,13 @@ export async function createVideoJob(deps: CreateJobDeps, input: CreateJobInput)
       stylePack: pack.id,
       trend: trend.id,
       contentKind: kind,
-      ...(directorBrief ? { director: directorBrief } : {}),
+      ...(directorBrief ? { director: directorBrief } : deps.director ? { directorError: deps.directorError?.() ?? "no_answer" } : {}),
       look: kit.look.id,
       typeLook: typeLookForPlan(kit.type),
       typeLookId: kit.type.id,
       recipe: kit.rhythm.recipe,
+      rhythmId: kit.rhythm.id,
+      musicProfile: music.profile.id,
       textMode: request.textMode,
       theme: { accent },
       grade: kit.look.grade,

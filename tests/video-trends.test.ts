@@ -52,3 +52,12 @@ describe("photo reuse", () => {
     expect(out.shots.map((s) => s.referenceIndex)).toEqual([0, undefined, 1, undefined]);
   });
 });
+
+describe("owner quote", () => {
+  it("finds the closing line in the idea", async () => {
+    const { extractQuote } = await import("../lib/video-studio/trends");
+    expect(extractQuote("Scenes... Finish with a coffee quote: Every sip is a small beginning.")).toBe("Every sip is a small beginning");
+    expect(extractQuote("Finish with the quote: \"Permission to disappear for thirty minutes.\"")).toBe("Permission to disappear for thirty minutes");
+    expect(extractQuote("a coffee ad")).toBeNull();
+  });
+});

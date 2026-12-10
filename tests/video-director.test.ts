@@ -52,6 +52,10 @@ describe("director call", () => {
     expect(bad).toBeNull();
     expect(logs[0]).toContain("boom");
     expect(await createDirector(async () => "no json here")(input)).toBeNull();
+    let calls = 0;
+    const flaky = createDirector(async () => { calls++; if (calls === 1) throw new Error("empty"); return good({}); });
+    expect(await flaky(input)).not.toBeNull();
+    expect(calls).toBe(2);
   });
 });
 

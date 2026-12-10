@@ -67,11 +67,16 @@ export function hash(s: string): number {
 }
 
 type Fit = ContentKind[] | "*";
+
+/** The feeling of a video. Fonts, looks and edit rhythms are matched to it so a calm quote never gets a playful font. */
+export type Tone = "calm" | "neutral" | "energetic" | "playful";
 const fits = (f: Fit, k: ContentKind): boolean => f === "*" || f.includes(k);
 
 /** Seeded rotation over the choices that fit the kind; recently used ids are skipped when possible. */
-export function rotate<T extends { id: string; kinds: Fit }>(list: T[], kind: ContentKind, seed: string, recent: string[] = []): T {
-  const ok = list.filter((x) => fits(x.kinds, kind));
+export function rotate<T extends { id: string; kinds: Fit; tones?: Tone[] }>(list: T[], kind: ContentKind, seed: string, recent: string[] = [], tone?: Tone): T {
+  const byKind = list.filter((x) => fits(x.kinds, kind));
+  const byTone = tone ? byKind.filter((x) => !x.tones || x.tones.includes(tone)) : byKind;
+  const ok = byTone.length ? byTone : byKind;
   const pool0 = ok.length ? ok : list.filter((x) => x.kinds === "*");
   const fresh = pool0.filter((x) => !recent.includes(x.id));
   const pool = fresh.length ? fresh : pool0;
@@ -83,7 +88,7 @@ export function rotate<T extends { id: string; kinds: Fit }>(list: T[], kind: Co
 // ---------------------------------------------------------------------------------------------
 const SHARP = "unsharp=5:5:0.5:5:5:0.0";
 
-export interface Look { id: string; label: string; grade: string; kinds: Fit }
+export interface Look { id: string; label: string; grade: string; kinds: Fit; tones?: Tone[] }
 
 export const LOOKS: Look[] = [
   { id: "warm-gold", label: "Warm gold", kinds: ["cafe", "restaurant", "bakery"],
@@ -143,33 +148,34 @@ export interface TypeLook {
   spacing: number;
   outline: number;
   kinds: Fit;
+  tones?: Tone[];
 }
 
 const GF = "https://raw.githubusercontent.com/google/fonts/main/ofl";
 
 export const TYPE_LOOKS: TypeLook[] = [
-  { id: "poppins", label: "Poppins Bold, clean modern", fontName: "Poppins", file: "Poppins-Bold.ttf", url: `${GF}/poppins/Poppins-Bold.ttf`, bold: true, upper: false, headSize: 150, quoteSize: 80, capSize: 104, spacing: 7, outline: 5, kinds: "*" },
-  { id: "poppins-extra", label: "Poppins ExtraBold, strong modern", fontName: "Poppins ExtraBold", file: "Poppins-ExtraBold.ttf", url: `${GF}/poppins/Poppins-ExtraBold.ttf`, bold: false, upper: false, headSize: 150, quoteSize: 78, capSize: 104, spacing: 5, outline: 5, kinds: ["tech", "education", "fitness", "restaurant", "cafe", "kids", "home_services", "clinic", "general"] },
+  { id: "poppins", label: "Poppins Bold, clean modern", fontName: "Poppins", file: "Poppins-Bold.ttf", url: `${GF}/poppins/Poppins-Bold.ttf`, bold: true, upper: false, headSize: 150, quoteSize: 96, capSize: 104, spacing: 3, outline: 6, kinds: "*" },
+  { id: "poppins-extra", label: "Poppins ExtraBold, strong modern", fontName: "Poppins ExtraBold", file: "Poppins-ExtraBold.ttf", url: `${GF}/poppins/Poppins-ExtraBold.ttf`, bold: false, upper: false, headSize: 150, quoteSize: 98, capSize: 104, spacing: 2, outline: 7, kinds: ["tech", "education", "fitness", "restaurant", "cafe", "kids", "home_services", "clinic", "general"] },
   { id: "bebas", label: "Bebas Neue, tall poster caps", fontName: "Bebas Neue", file: "BebasNeue-Regular.ttf", url: `${GF}/bebasneue/BebasNeue-Regular.ttf`, bold: false, upper: true, headSize: 200, quoteSize: 110, capSize: 130, spacing: 6, outline: 5, kinds: ["fitness", "nightlife", "auto", "restaurant", "cafe", "fashion", "tech", "general"] },
   { id: "anton", label: "Anton, heavy impact", fontName: "Anton", file: "Anton-Regular.ttf", url: `${GF}/anton/Anton-Regular.ttf`, bold: false, upper: true, headSize: 190, quoteSize: 100, capSize: 120, spacing: 4, outline: 5, kinds: ["fitness", "auto", "nightlife", "restaurant", "home_services", "general"] },
   { id: "dm-serif", label: "DM Serif Display, elegant serif", fontName: "DM Serif Display", file: "DMSerifDisplay-Regular.ttf", url: `${GF}/dmserifdisplay/DMSerifDisplay-Regular.ttf`, bold: false, upper: false, headSize: 160, quoteSize: 92, capSize: 108, spacing: 3, outline: 4, kinds: ["jewellery", "fashion", "property", "beauty", "wellness", "cafe", "bakery", "clinic"] },
   { id: "abril", label: "Abril Fatface, fashion editorial", fontName: "Abril Fatface", file: "AbrilFatface-Regular.ttf", url: `${GF}/abrilfatface/AbrilFatface-Regular.ttf`, bold: false, upper: false, headSize: 160, quoteSize: 90, capSize: 108, spacing: 2, outline: 4, kinds: ["fashion", "beauty", "jewellery", "bakery", "cafe"] },
-  { id: "pacifico", label: "Pacifico, friendly script", fontName: "Pacifico", file: "Pacifico-Regular.ttf", url: `${GF}/pacifico/Pacifico-Regular.ttf`, bold: false, upper: false, headSize: 140, quoteSize: 84, capSize: 96, spacing: 1, outline: 5, kinds: ["cafe", "bakery", "kids", "beauty", "restaurant"] },
+  { id: "pacifico", label: "Pacifico, friendly script", fontName: "Pacifico", file: "Pacifico-Regular.ttf", url: `${GF}/pacifico/Pacifico-Regular.ttf`, bold: false, upper: false, headSize: 140, quoteSize: 84, capSize: 96, spacing: 1, outline: 5, kinds: ["bakery", "kids", "beauty"] },
   { id: "satisfy", label: "Satisfy, soft handwriting", fontName: "Satisfy", file: "Satisfy-Regular.ttf", url: `${GF}/satisfy/Satisfy-Regular.ttf`, bold: false, upper: false, headSize: 150, quoteSize: 96, capSize: 100, spacing: 1, outline: 4, kinds: ["wellness", "beauty", "bakery", "cafe", "property", "jewellery"] },
-  { id: "lobster", label: "Lobster, retro diner", fontName: "Lobster", file: "Lobster-Regular.ttf", url: `${GF}/lobster/Lobster-Regular.ttf`, bold: false, upper: false, headSize: 150, quoteSize: 88, capSize: 100, spacing: 1, outline: 5, kinds: ["restaurant", "cafe", "bakery", "kids"] },
+  { id: "lobster", label: "Lobster, retro diner", fontName: "Lobster", file: "Lobster-Regular.ttf", url: `${GF}/lobster/Lobster-Regular.ttf`, bold: false, upper: false, headSize: 150, quoteSize: 88, capSize: 100, spacing: 1, outline: 5, kinds: ["bakery", "kids"] },
   { id: "righteous", label: "Righteous, rounded futuristic", fontName: "Righteous", file: "Righteous-Regular.ttf", url: `${GF}/righteous/Righteous-Regular.ttf`, bold: false, upper: false, headSize: 150, quoteSize: 84, capSize: 104, spacing: 3, outline: 5, kinds: ["tech", "nightlife", "education", "kids", "auto"] },
   { id: "archivo-black", label: "Archivo Black, solid business", fontName: "Archivo Black", file: "ArchivoBlack-Regular.ttf", url: `${GF}/archivoblack/ArchivoBlack-Regular.ttf`, bold: false, upper: false, headSize: 130, quoteSize: 74, capSize: 92, spacing: 2, outline: 5, kinds: ["tech", "education", "home_services", "auto", "clinic", "property", "fitness"] },
   { id: "staatliches", label: "Staatliches, event poster", fontName: "Staatliches", file: "Staatliches-Regular.ttf", url: `${GF}/staatliches/Staatliches-Regular.ttf`, bold: false, upper: true, headSize: 190, quoteSize: 104, capSize: 124, spacing: 5, outline: 5, kinds: ["nightlife", "fitness", "auto", "restaurant", "education", "general"] },
   { id: "bungee", label: "Bungee, neon signage", fontName: "Bungee", file: "Bungee-Regular.ttf", url: `${GF}/bungee/Bungee-Regular.ttf`, bold: false, upper: true, headSize: 120, quoteSize: 66, capSize: 84, spacing: 2, outline: 5, kinds: ["nightlife", "auto", "tech", "restaurant"] },
-  { id: "bangers", label: "Bangers, comic burst", fontName: "Bangers", file: "Bangers-Regular.ttf", url: `${GF}/bangers/Bangers-Regular.ttf`, bold: false, upper: true, headSize: 180, quoteSize: 100, capSize: 116, spacing: 3, outline: 6, kinds: ["kids", "fitness", "restaurant"] },
+  { id: "bangers", label: "Bangers, comic burst", fontName: "Bangers", file: "Bangers-Regular.ttf", url: `${GF}/bangers/Bangers-Regular.ttf`, bold: false, upper: true, headSize: 180, quoteSize: 100, capSize: 116, spacing: 3, outline: 6, kinds: ["kids", "fitness"] },
   { id: "chewy", label: "Chewy, playful rounded", fontName: "Chewy", file: "Chewy-Regular.ttf", url: `${GF}/chewy/Chewy-Regular.ttf`, bold: false, upper: false, headSize: 160, quoteSize: 92, capSize: 108, spacing: 2, outline: 6, kinds: ["kids", "bakery", "cafe"] },
-  { id: "marker", label: "Permanent Marker, hand-written", fontName: "Permanent Marker", file: "PermanentMarker-Regular.ttf", url: `${GF}/permanentmarker/PermanentMarker-Regular.ttf`, bold: false, upper: false, headSize: 140, quoteSize: 84, capSize: 96, spacing: 1, outline: 5, kinds: ["restaurant", "cafe", "home_services", "education", "kids", "fashion"] },
+  { id: "marker", label: "Permanent Marker, hand-written", fontName: "Permanent Marker", file: "PermanentMarker-Regular.ttf", url: `${GF}/permanentmarker/PermanentMarker-Regular.ttf`, bold: false, upper: false, headSize: 140, quoteSize: 84, capSize: 96, spacing: 1, outline: 5, kinds: ["home_services", "education", "kids", "fashion"] },
 ];
 
 // ---------------------------------------------------------------------------------------------
 // Edit rhythms (cut speed, transitions, punch-ins) by kind of content.
 // ---------------------------------------------------------------------------------------------
-export interface RhythmChoice { id: string; recipe: string; kinds: Fit }
+export interface RhythmChoice { id: string; recipe: string; kinds: Fit; tones?: Tone[] }
 
 export const RHYTHMS: RhythmChoice[] = [
   { id: "fast-food", recipe: "fast-food", kinds: ["restaurant", "cafe", "bakery", "kids"] },
@@ -182,26 +188,36 @@ export const RHYTHMS: RhythmChoice[] = [
   { id: "club-cuts", recipe: "club-cuts", kinds: ["nightlife", "fitness", "fashion", "auto"] },
 ];
 
+const T = (o: Record<string, Tone[]>, list: Array<{ id: string; tones?: Tone[] }>): void => { for (const x of list) if (o[x.id]) x.tones = o[x.id]; };
+T({ "golden-hour": ["calm", "neutral"], "teal-orange": ["energetic", "neutral"], "film-grain": ["calm", "neutral"], "pastel-airy": ["calm", "playful"],
+  "high-key": ["neutral", "playful"], "vivid-pop": ["energetic", "playful"], "matte-fade": ["calm", "neutral"], "moody-dark": ["calm", "energetic"], noir: ["energetic", "calm"],
+  "neon-night": ["energetic"], "cool-steel": ["neutral", "energetic"], "soft-glow": ["calm"], "retro-warm": ["neutral", "playful"], "fresh-green": ["calm", "neutral"], "luxe-contrast": ["calm", "neutral"] }, LOOKS);
+T({ "poppins-extra": ["neutral", "energetic"], bebas: ["energetic", "neutral"], anton: ["energetic"], "dm-serif": ["calm", "neutral"], abril: ["calm", "neutral"], pacifico: ["playful", "neutral"],
+  satisfy: ["calm"], lobster: ["playful", "neutral"], righteous: ["energetic", "neutral"], "archivo-black": ["neutral", "energetic"], staatliches: ["energetic"], bungee: ["energetic"],
+  bangers: ["playful", "energetic"], chewy: ["playful"], marker: ["playful", "neutral"] }, TYPE_LOOKS);
+T({ "fast-food": ["energetic", "playful", "neutral"], energetic: ["energetic"], "snappy-social": ["neutral", "playful"], "calm-premium": ["calm"], "smooth-glide": ["calm"],
+  story: ["neutral", "calm"], "playful-pop": ["playful"], "club-cuts": ["energetic"] }, RHYTHMS);
+
 // ---------------------------------------------------------------------------------------------
 // Music styles by kind. Ids refer to MUSIC_PROFILES in music-profiles.ts.
 // ---------------------------------------------------------------------------------------------
 export const KIND_MUSIC: Partial<Record<ContentKind, string[]>> = {
-  cafe: ["cafe-groove", "acoustic-sunshine", "lofi-tabla"],
-  restaurant: ["indian-house", "bollywood-pop", "tropical-house", "cafe-groove"],
-  bakery: ["acoustic-sunshine", "cafe-groove", "bollywood-pop"],
-  nightlife: ["synth-night", "street-trap", "lounge-deep"],
-  fashion: ["lounge-deep", "cinematic-ritual", "cafe-groove", "synth-night"],
-  jewellery: ["cinematic-ritual", "lounge-deep"],
-  beauty: ["lounge-deep", "acoustic-sunshine", "ambient-pulse"],
-  wellness: ["ambient-pulse", "lofi-tabla"],
-  fitness: ["chenda-electronic", "street-trap", "synth-night"],
-  property: ["cinematic-ritual", "uplift-corporate", "lounge-deep"],
-  tech: ["uplift-corporate", "synth-night", "indian-house"],
+  cafe: ["cafe-groove", "acoustic-sunshine", "chill-keys-beat", "afro-groove"],
+  restaurant: ["viral-trap-brass", "afro-groove", "cafe-groove", "clean-pop-dance"],
+  bakery: ["acoustic-sunshine", "cafe-groove", "clean-pop-dance"],
+  nightlife: ["synth-night", "street-trap", "lounge-deep", "phonk-drive"],
+  fashion: ["lounge-deep", "cinematic-impact", "clean-pop-dance", "synth-night"],
+  jewellery: ["cinematic-impact", "cinematic-ritual", "lounge-deep"],
+  beauty: ["lounge-deep", "acoustic-sunshine", "ambient-pulse", "clean-pop-dance"],
+  wellness: ["ambient-pulse", "chill-keys-beat"],
+  fitness: ["phonk-drive", "street-trap", "synth-night", "clean-pop-dance"],
+  property: ["cinematic-impact", "uplift-corporate", "lounge-deep"],
+  tech: ["uplift-corporate", "synth-night", "clean-pop-dance"],
   education: ["uplift-corporate", "acoustic-sunshine"],
   clinic: ["ambient-pulse", "uplift-corporate"],
-  auto: ["street-trap", "synth-night", "chenda-electronic"],
+  auto: ["phonk-drive", "street-trap", "cinematic-impact", "synth-night"],
   home_services: ["uplift-corporate", "acoustic-sunshine"],
-  kids: ["bollywood-pop", "acoustic-sunshine"],
+  kids: ["clean-pop-dance", "acoustic-sunshine"],
 };
 
 /** The full set of creative choices for one video. */
@@ -212,12 +228,12 @@ export interface StyleKit {
   rhythm: RhythmChoice;
 }
 
-export function pickKit(kind: ContentKind, seed: string, recent: { look?: string[]; type?: string[]; rhythm?: string[] } = {}): StyleKit {
+export function pickKit(kind: ContentKind, seed: string, recent: { look?: string[]; type?: string[]; rhythm?: string[] } = {}, tone?: Tone): StyleKit {
   return {
     kind,
-    look: rotate(LOOKS, kind, `${seed}:look`, recent.look),
-    type: rotate(TYPE_LOOKS, kind, `${seed}:type`, recent.type),
-    rhythm: rotate(RHYTHMS, kind, `${seed}:rhythm`, recent.rhythm),
+    look: rotate(LOOKS, kind, `${seed}:look`, recent.look, tone),
+    type: rotate(TYPE_LOOKS, kind, `${seed}:type`, recent.type, tone),
+    rhythm: rotate(RHYTHMS, kind, `${seed}:rhythm`, recent.rhythm, tone),
   };
 }
 

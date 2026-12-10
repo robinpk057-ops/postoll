@@ -127,3 +127,18 @@ describe("headlines and zoom", () => {
     expect(g).toContain("concat=n=2:v=1:a=0,fps=30,settb=AVTB");
   });
 });
+
+describe("viral-style quote caption", () => {
+  const base = { width: 1080, height: 1920, fps: 30, clips: [{ path: "a.mp4", inSec: 0, outSec: 4, hasAudio: false }], theme: { accent: "FFB020" } };
+  it("puts the longest word in the brand colour and bigger on lines of three or more words", () => {
+    const ass = buildAss({ ...base, headlines: [{ atSec: 1, durSec: 3, parts: [{ text: "Burger perfection, born from fire." }], lux: true }] });
+    expect(ass).toContain("&H20B0FF&\\fscx112");
+    expect(ass).toContain("perfection,");
+    expect(ass).toContain("Burger");
+  });
+  it("leaves two-word lines plain", () => {
+    const ass = buildAss({ ...base, headlines: [{ atSec: 1, durSec: 3, parts: [{ text: "every sip" }], lux: true }] });
+    expect(ass).toContain("every sip");
+    expect(ass).not.toContain("fscx112");
+  });
+});

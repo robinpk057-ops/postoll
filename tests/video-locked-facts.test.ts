@@ -37,3 +37,12 @@ describe("locked facts", () => {
     expect(endCardLines(facts)).toEqual(["Spice Garden", "12 MG Road, Kochi", "+91 98765 43210"]);
   });
 });
+
+import { checkTextAgainstFacts as _check, lockFacts as _lock } from "../lib/video-studio/locked-facts";
+describe("ordinary words are not typos of a brand name", () => {
+  it("does not flag 'burger in' for Burger King, still flags 'Burger Kng'", () => {
+    const f = _lock([{ kind: "name", value: "Burger King" }]);
+    expect(_check("a burger in the shop", f)).toEqual([]);
+    expect(_check("Burger Kng", f).length).toBe(1);
+  });
+});

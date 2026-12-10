@@ -76,7 +76,11 @@ export function checkTextAgainstFacts(text: string, facts: LockedFact[]): FactIs
       const d = lev(win.toLowerCase(), target.toLowerCase());
       const limit = target.length >= 12 ? 3 : target.length >= 6 ? 2 : 1;
       // Case-only differences also count: the brand must keep its exact capitals.
-      if (d <= limit && (d > 0 || win !== target)) {
+      // Every word must itself be close: "burger in" is ordinary text, not a typo of "Burger King".
+      const tw = target.split(" "), ww = win.split(" ");
+      const wordsClose = tw.every((t, k) =>
+        lev(ww[k].toLowerCase(), t.toLowerCase()) <= Math.max(1, Math.floor(t.length / 3)));
+      if (d <= limit && (d > 0 || win !== target) && wordsClose) {
         issues.push({ fact: fact.value, found: win, reason: "near_miss" });
       }
     }

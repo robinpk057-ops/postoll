@@ -28,7 +28,7 @@ export const RECIPES: Record<string, EditRecipe> = {
   // Street food, cafes, restaurants: quick cuts, slides and zoom punches.
   "fast-food": { id: "fast-food", cutSec: [0.8, 1.4], cutawayEvery: 3, cutawaySec: [0.8, 1.2], transitions: ["slideleft", "slideright", "wiperight", "wipeleft", "smoothleft", "circleopen", "slideup"], transitionSec: [0.12, 0.22], punch: [1.22, 1.4], cutBeats: [1, 2], flash: true },
   // Gym, sport, tech launches: very fast, hard rhythm.
-  energetic: { id: "energetic", cutSec: [0.5, 1.0], cutawayEvery: 2, cutawaySec: [0.5, 0.9], transitions: ["slideleft", "slideright", "wipeleft", "wiperight", "pixelize", "hblur"], transitionSec: [0.1, 0.18], punch: [1.25, 1.45], cutBeats: [1, 2], flash: true },
+  energetic: { id: "energetic", cutSec: [0.5, 1.0], cutawayEvery: 2, cutawaySec: [0.5, 0.9], transitions: ["slideleft", "slideright", "wipeleft", "wiperight", "slideup", "hblur"], transitionSec: [0.1, 0.18], punch: [1.25, 1.45], cutBeats: [1, 2], flash: true },
   // Luxury, wellness: slower, soft transitions.
   "calm-premium": { id: "calm-premium", cutSec: [2.0, 3.2], cutawayEvery: 2, cutawaySec: [1.6, 2.4], transitions: ["fade", "dissolve", "fadeblack", "smoothleft"], transitionSec: [0.4, 0.7], punch: [1.08, 1.16], cutBeats: [4, 6], flash: false },
   // Brand stories: medium rhythm.
@@ -38,7 +38,7 @@ export const RECIPES: Record<string, EditRecipe> = {
   // Property, spa, clinic, vehicles: long slow moves, gentle blends, no punching.
   "smooth-glide": { id: "smooth-glide", cutSec: [2.4, 3.6], cutawayEvery: 0, cutawaySec: [1.8, 2.6], transitions: ["dissolve", "smoothleft", "smoothright", "fade"], transitionSec: [0.5, 0.8], punch: [1.04, 1.1], cutBeats: [4, 8], flash: false },
   // Kids, treats, craft: bouncy cuts, circle and wipe transitions.
-  "playful-pop": { id: "playful-pop", cutSec: [0.8, 1.5], cutawayEvery: 3, cutawaySec: [0.7, 1.1], transitions: ["circleopen", "wipeleft", "wiperight", "slideup", "pixelize"], transitionSec: [0.14, 0.26], punch: [1.2, 1.38], cutBeats: [1, 2], flash: false },
+  "playful-pop": { id: "playful-pop", cutSec: [0.8, 1.5], cutawayEvery: 3, cutawaySec: [0.7, 1.1], transitions: ["circleopen", "wipeleft", "wiperight", "slideup", "slideleft"], transitionSec: [0.14, 0.26], punch: [1.2, 1.38], cutBeats: [1, 2], flash: false },
   // Nightlife, fashion, motors: hard cuts on the beat, white flashes, blur whips.
   "club-cuts": { id: "club-cuts", cutSec: [0.5, 0.9], cutawayEvery: 0, cutawaySec: [0.5, 0.8], transitions: ["hblur", "slideleft", "slideright", "fadewhite", "wipeleft"], transitionSec: [0.08, 0.16], punch: [1.25, 1.5], cutBeats: [1, 1], flash: true },
 };

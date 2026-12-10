@@ -103,3 +103,31 @@ describe("type look in the editor", () => {
     expect(ass).toContain("Style: Lux,Poppins,80,");
   });
 });
+
+describe("tone matching", () => {
+  it("a calm video never gets a playful font or a loud rhythm", async () => {
+    const { TYPE_LOOKS, pickKit } = await import("../lib/video-studio/style-library");
+    for (const kind of ["cafe", "bakery", "beauty", "property"] as const) {
+      for (const s of seeds) {
+        const kit = pickKit(kind, s, {}, "calm");
+        expect(["chewy", "bangers", "pacifico", "lobster", "marker", "anton", "bungee", "staatliches"]).not.toContain(kit.type.id);
+        expect(["club-cuts", "energetic", "playful-pop"]).not.toContain(kit.rhythm.id);
+      }
+    }
+    expect(TYPE_LOOKS.find((t) => t.id === "chewy")?.tones).toEqual(["playful"]);
+  });
+  it("every trend has a tone", () => {
+    for (const t of TRENDS) expect(t.tone, t.id).toBeTruthy();
+  });
+});
+
+describe("music sounds modern, not an old flute melody", () => {
+  it("no content kind picks a flute, sitar or other folk lead on its own", () => {
+    for (const kind of Object.keys(KIND_MUSIC)) {
+      for (let i = 0; i < 40; i++) {
+        const m = pickMusic("food", `seed-${kind}-${i}`, undefined, kind);
+        expect(m.prompt.toLowerCase().replace(/no flute[^.]*\./, ""), `${kind}: ${m.profile.id}`).not.toMatch(/flute|bansuri|sitar|santoor|nadaswaram/);
+      }
+    }
+  });
+});
