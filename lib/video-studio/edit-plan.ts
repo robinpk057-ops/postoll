@@ -5,7 +5,7 @@
  * to test, and the same plan always renders the same video.
  */
 
-import { fontTag, scriptFont } from "./scripts";
+import { fontTag, scriptFont } from "./scripts.ts";
 
 export interface EditClip {
   path: string;
