@@ -42,7 +42,7 @@ export function buildDirectorPrompt(i: DirectorInput): { system: string; user: s
     "Rules for a video that does not feel AI-made:",
     humanFeelBrief(),
     "Never copy a reference's footage, text, logos or music; take only the idea. Never invent facts about the business.",
-    "On-screen words are added later by the editor, never filmed. So 'avoid' and 'humanFeel' describe only what the camera sees and hears; never write rules about text, captions or quotes there, and keep any closing quote line the owner asked for. Never put text, titles, captions, letters or text graphics inside any shot or story beat: the camera must see none, and a shot that asks for one gets garbled letters.",
+    "On-screen words are added later by the editor, never filmed. So 'avoid' and 'humanFeel' describe only what the camera sees and hears; never write rules about text, captions or quotes there, and keep any closing quote line the owner asked for. Keep every shot beat to 2 or 3 seconds (a longer hold costs about twice as much and slows the hook) unless the owner asked for a long hold. Never put text, titles, captions, letters or text graphics inside any shot or story beat: the camera must see none, and a shot that asks for one gets garbled letters.",
     'Return: {"concept": string, "hook": string, "story": string[], "trend": id, "look": id, "type": id, "rhythm": id, "music": id, "humanFeel": string[], "avoid": string[]}',
     "concept: one sentence. hook: what the first second shows and sounds like. story: 3 to 6 beats. humanFeel: the concrete choices you made so it feels filmed by a person. avoid: what NOT to show.",
   ].join("\n");

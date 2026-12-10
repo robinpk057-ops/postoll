@@ -65,6 +65,39 @@ async function directorChat(p: { system: string; user: string }): Promise<string
   return t;
 }
 
+/**
+ * One picture of the finished dish for the hero shots. Uses an image model through OpenRouter
+ * (OPENROUTER_IMAGE_MODEL, default google/gemini-nano-banana-3, about one cent) and stores it so the video
+ * model can start from it. Returns null on any failure. HERO_IMAGE_DISABLED=1 turns it off.
+ */
+async function heroImage(prompt: string, key: string, userId: string): Promise<string | null> {
+  const apiKey = (process.env.OPENROUTER_API_KEY || "").trim();
+  if (!apiKey) return null;
+  const model = process.env.OPENROUTER_IMAGE_MODEL?.trim() || "google/gemini-nano-banana-3";
+  let url = "";
+  for (const modalities of [["image", "text"], ["image"]]) {
+    const res = await fetch(OPENROUTER_URL, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ model, modalities, messages: [{ role: "user", content: prompt }] }),
+    });
+    if (res.status === 404) continue;
+    if (!res.ok) { console.warn("[video-hero-image]", res.status); return null; }
+    const j = (await res.json().catch(() => ({}))) as { choices?: Array<{ message?: { images?: Array<{ image_url?: { url?: string } }> } }> };
+    url = j.choices?.[0]?.message?.images?.[0]?.image_url?.url ?? "";
+    break;
+  }
+  if (!url.startsWith("data:image")) return null;
+  const mime = url.slice(5, url.indexOf(";")) || "image/png";
+  const bytes = Buffer.from(url.slice(url.indexOf(",") + 1), "base64");
+  const safe = key.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 60) || "hero";
+  const path = `video-hero/${userId}/${safe}.${mime.includes("jpeg") ? "jpg" : "png"}`;
+  const client = db();
+  const up = await client.storage.from("postoll-media").upload(path, bytes, { contentType: mime, upsert: true });
+  if (up.error) { console.warn("[video-hero-image] upload", up.error.message); return null; }
+  return client.storage.from("postoll-media").getPublicUrl(path).data.publicUrl;
+}
+
 /** Loads a brand kit the user owns, with its photos. Null if it is not theirs or does not exist. */
 export async function loadBrandKit(userId: string, kitId: string): Promise<CreateJobInput["brand"] | null> {
   const client = db();
@@ -88,6 +121,7 @@ export function createJobDeps(): CreateJobDeps {
   return {
     planDeps: { writeScript: createScriptWriter(chat) },
     ...(process.env.VIDEO_DIRECTOR_DISABLED === "1" ? {} : (() => { const d = createDirector(directorChat, (m) => console.warn("[video-director]", m)); return { director: d, directorError: d.error }; })()),
+    ...(process.env.HERO_IMAGE_DISABLED === "1" ? {} : { heroImage }),
     newId: () => randomUUID().slice(0, 8),
 
     async findJobByKey(userId, key) {

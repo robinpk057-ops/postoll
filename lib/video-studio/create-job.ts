@@ -20,6 +20,7 @@ import { modelsForTier } from "./models";
 import { pickMusic } from "./music-profiles";
 import { assetBrief, chooseAssetsForVideo, orderedAssets, type BrandAsset } from "./brand-kit";
 import type { LockedFact } from "./locked-facts";
+import { HERO_KINDS, heroImagePrompt, heroShotIndexes } from "./hero-image";
 
 export interface NewJobRow {
   user_id: string;
@@ -60,6 +61,8 @@ export interface CreateJobDeps {
   director?(input: DirectorInput): Promise<DirectorBrief | null>;
   /** Why the last Director call returned nothing (saved in the plan so a failure is never silent). */
   directorError?(): string | undefined;
+  /** Makes one reference picture of the finished dish and returns its public URL (null on any failure: the video is then made without it). */
+  heroImage?(prompt: string, key: string, userId: string): Promise<string | null>;
 }
 
 export interface CreateJobInput {
@@ -176,6 +179,13 @@ export async function createVideoJob(deps: CreateJobDeps, input: CreateJobInput)
     return { ok: false, reason: "insufficient_credits", messages: [`Not enough credits (${paid.available} available, ${planned.credits} needed).`], available: paid.available };
   }
 
+  // Food: one picture of the finished dish is the first frame of every "finished dish" shot, so the dish stays the same.
+  let heroUrl: string | null = null;
+  const heroIdx = (deps.heroImage && (HERO_KINDS as readonly string[]).includes(kind) && referenceUrls.length === 0) ? heroShotIndexes(planned.script.shots) : [];
+  if (heroIdx.length && deps.heroImage) {
+    try { heroUrl = await deps.heroImage(heroImagePrompt(planned.script.shots[heroIdx[0]].prompt), key, input.userId); } catch { heroUrl = null; }
+  }
+
   const pack = pickStylePack(request.style, request.idea);
   const accent = accentFor(pack, request.brandAccent);
   // Music is chosen per video: a style for this kind of content with a seeded variation, at a known tempo.
@@ -203,6 +213,7 @@ export async function createVideoJob(deps: CreateJobDeps, input: CreateJobInput)
       recipe: kit.rhythm.recipe,
       rhythmId: kit.rhythm.id,
       musicProfile: music.profile.id,
+      ...(heroUrl ? { heroImage: heroUrl, heroShots: heroIdx } : {}),
       textMode: request.textMode,
       theme: { accent },
       grade: kit.look.grade,
@@ -228,7 +239,7 @@ export async function createVideoJob(deps: CreateJobDeps, input: CreateJobInput)
     model: isPhoto ? null : s.seconds < FILLER_BELOW_SEC ? (modelsForTier("filler")[0]?.id ?? planned.modelId) : planned.modelId,
     prompt: s.prompt,
     seconds: Math.max(1, Math.round(s.seconds)),
-    first_frame_url: frame,
+    first_frame_url: frame ?? (heroUrl && heroIdx.includes(idx) ? heroUrl : null),
     };
   });
 
