@@ -96,6 +96,19 @@ try {
   const done = await api("complete", { method: "POST", body: JSON.stringify({ jobId: job.id, worker: job.worker }) });
   if (!done.ok) throw new Error(`complete_${done.status}`);
   console.log(`job ${job.id} ready`);
+  // Quality review (report only, best effort): a contact sheet of the finished video goes to the app, which asks Claude.
+  try {
+    const dur = parseFloat(spawnSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", outPath], { encoding: "utf8" }).stdout);
+    if (dur > 0) {
+      const rows = Math.min(6, Math.max(1, Math.ceil(dur / 0.5 / 6)));
+      const sheetPath = join(dir, "review-sheet.jpg");
+      const sr = spawnSync("ffmpeg", ["-y", "-v", "error", "-i", outPath, "-vf", `fps=2,scale=270:-1,tile=6x${rows}`, "-frames:v", "1", "-q:v", "3", sheetPath]);
+      if (sr.status === 0 && existsSync(sheetPath)) {
+        const rv = await api("review", { method: "POST", body: JSON.stringify({ jobId: job.id, durationSec: dur, sheet: readFileSync(sheetPath).toString("base64") }), signal: AbortSignal.timeout(70000) });
+        console.log("review:", rv.ok ? JSON.stringify(rv.json) : `skipped (${rv.status})`);
+      }
+    }
+  } catch (e) { console.log("review skipped:", e instanceof Error ? e.message : String(e)); }
 } catch (err) {
   const msg = err instanceof Error ? err.message : String(err);
   console.error("render failed:", msg);
