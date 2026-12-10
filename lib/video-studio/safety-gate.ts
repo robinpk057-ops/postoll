@@ -56,7 +56,7 @@ const DEEPFAKE = /\b(deep\s*-?fake|face\s*swap|fake\s+(video|footage)\s+of|looks
 const REAL_PERSON = /\b(celebrity|real\s+person|famous\s+(actor|actress|singer|politician|athlete)|president\s+\w+|prime\s+minister\s+\w+)\b/i;
 const PROTECTED_CHARACTERS =
   /\b(mickey\s+mouse|spider-?man|batman|superman|iron\s+man|pikachu|pok[eé]mon|mario|sonic|hello\s+kitty|elsa|frozen|harry\s+potter|naruto|goku|minions?|peppa\s+pig|paw\s+patrol|marvel|disney|pixar|nintendo)\b/i;
-const TEXT_IN_VIDEO = /\b(logo|sign\s+(that\s+)?(says|reads)|text\s+(saying|reading|that\s+says)|says?\s*["“'‘][^"”'’]{2,}["”'’]|subtitles?\s+in\s+the\s+scene)\b/i;
+const TEXT_IN_VIDEO = /\b(logo|sign\s+(that\s+)?(says|reads)|text\s+(saying|reading|that\s+says)|says?\s*["“'‘][^"”'’]{2,}["”'’]|subtitles?\s+in\s+the\s+scene|text\s+(graphic|overlay|animation|card|appears?)|title\s+card|letter[\s-]+by[\s-]+letter|animat\w*\s+in\s+(letter|word)s?|lettering|typography|(words?|captions?)\s+(appears?|animates?|fades?\s+in))\b/i;
 const MISLEADING_CLAIMS = /\b(guaranteed\s+(cure|results)|miracle\s+cure|cures?\s+(cancer|diabetes)|get\s+rich\s+quick|double\s+your\s+money)\b/i;
 
 function allText(s: ScriptInput): Array<{ text: string; shotIndex?: number }> {

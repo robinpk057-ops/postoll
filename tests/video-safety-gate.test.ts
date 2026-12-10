@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkImage, runSafetyGate, type ScriptInput } from "../lib/video-studio/safety-gate";
+import { checkImage, checkScript, runSafetyGate, type ScriptInput } from "../lib/video-studio/safety-gate";
 
 const good: ScriptInput = {
   shots: [
@@ -49,5 +49,12 @@ describe("safety gate", () => {
     expect(calls).toBe(0);
     const r = await runSafetyGate({ script: good }, { aiCheck: async () => { throw new Error("down"); } });
     expect(r.verdict).toBe("fix");
+  });
+});
+
+describe("text graphics are not asked of the video model", () => {
+  it("flags a shot that asks for an animated text graphic", () => {
+    const r = checkScript({ shots: [{ prompt: "Hero hold on the burger. A simple text graphic animates in letter by letter.", seconds: 2 }] });
+    expect(r.some((i) => i.code === "text_in_video")).toBe(true);
   });
 });

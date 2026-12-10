@@ -12,6 +12,7 @@ export const HUMAN_FEEL_RULES: string[] = [
   "Music supports the place: a cafe is warm and light, a gym is hard and fast, a clinic is calm. No generic epic trailer music.",
   "Real details beat generic ones: use the business's real photos, real colours and real name wherever they exist.",
   "No fake claims: no invented prices, awards, reviews, before-and-after results or numbers.",
+  "Food: keep the same burger or dish identical in every shot (same layers, same size, cooked state in order: raw, then cooked). Grease and sauce are tiny drops, never a big liquid splash or crown. A hot cooking surface shows steam and small sparks.",
 ];
 
 export function humanFeelBrief(): string {
