@@ -5,7 +5,7 @@
  */
 export const HERO_KINDS = ["cafe", "restaurant", "bakery"] as const;
 
-const HERO_WORDS = /\b(finished|hero|final|plated|served)\b/i;
+const HERO_WORDS = /\b(finished|hero|final|plated|served|assembled|top (sesame |brioche )?bun|bun top|crown|pressed? (down|the burger))\b/i;
 
 export interface HeroShotLike {
   prompt: string;
@@ -23,6 +23,19 @@ export function heroShotIndexes(shots: HeroShotLike[]): number[] {
   const out: number[] = [];
   for (let i = first; i < shots.length && out.length < 3; i++) {
     if (shots[i].referenceIndex !== undefined || shots[i].motion === "photo") continue;
+    out.push(i);
+  }
+  return out;
+}
+
+/**
+ * The opening shots (the first two, never one in the hero list or with a real photo): they start from one
+ * opening picture, so the grill or surface and the raw food look the same across them.
+ */
+export function openerShotIndexes(shots: HeroShotLike[], heroIdx: number[]): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < shots.length && i < 2; i++) {
+    if (heroIdx.includes(i) || shots[i].referenceIndex !== undefined || shots[i].motion === "photo") continue;
     out.push(i);
   }
   return out;

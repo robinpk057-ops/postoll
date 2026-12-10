@@ -20,7 +20,7 @@ import { modelsForTier } from "./models";
 import { pickMusic } from "./music-profiles";
 import { assetBrief, chooseAssetsForVideo, orderedAssets, type BrandAsset } from "./brand-kit";
 import type { LockedFact } from "./locked-facts";
-import { HERO_KINDS, heroImagePrompt, heroShotIndexes } from "./hero-image";
+import { HERO_KINDS, heroImagePrompt, heroShotIndexes, openerShotIndexes } from "./hero-image";
 
 export interface NewJobRow {
   user_id: string;
@@ -185,6 +185,12 @@ export async function createVideoJob(deps: CreateJobDeps, input: CreateJobInput)
   if (heroIdx.length && deps.heroImage) {
     try { heroUrl = await deps.heroImage(heroImagePrompt(planned.script.shots[heroIdx[0]].prompt), key, input.userId); } catch { heroUrl = null; }
   }
+  // The opening shots start from one opening picture too (same grill, same raw food). Only when the hero picture worked.
+  let openerUrl: string | null = null;
+  const openerIdx = heroUrl && deps.heroImage ? openerShotIndexes(planned.script.shots, heroIdx) : [];
+  if (openerIdx.length && deps.heroImage) {
+    try { openerUrl = await deps.heroImage(heroImagePrompt(planned.script.shots[openerIdx[0]].prompt), `${key}-open`, input.userId); } catch { openerUrl = null; }
+  }
 
   const pack = pickStylePack(request.style, request.idea);
   const accent = accentFor(pack, request.brandAccent);
@@ -214,6 +220,7 @@ export async function createVideoJob(deps: CreateJobDeps, input: CreateJobInput)
       rhythmId: kit.rhythm.id,
       musicProfile: music.profile.id,
       ...(heroUrl ? { heroImage: heroUrl, heroShots: heroIdx } : {}),
+      ...(openerUrl ? { openerImage: openerUrl, openerShots: openerIdx } : {}),
       textMode: request.textMode,
       theme: { accent },
       grade: kit.look.grade,
@@ -239,7 +246,7 @@ export async function createVideoJob(deps: CreateJobDeps, input: CreateJobInput)
     model: isPhoto ? null : s.seconds < FILLER_BELOW_SEC ? (modelsForTier("filler")[0]?.id ?? planned.modelId) : planned.modelId,
     prompt: s.prompt,
     seconds: Math.max(1, Math.round(s.seconds)),
-    first_frame_url: frame ?? (heroUrl && heroIdx.includes(idx) ? heroUrl : null),
+    first_frame_url: frame ?? (heroUrl && heroIdx.includes(idx) ? heroUrl : openerUrl && openerIdx.includes(idx) ? openerUrl : null),
     };
   });
 

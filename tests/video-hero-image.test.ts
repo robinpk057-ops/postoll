@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { heroImagePrompt, heroShotIndexes } from "../lib/video-studio/hero-image";
+import { heroImagePrompt, heroShotIndexes, openerShotIndexes } from "../lib/video-studio/hero-image";
 
 describe("hero image for the finished dish", () => {
   const shots = [
@@ -13,6 +13,10 @@ describe("hero image for the finished dish", () => {
     expect(heroShotIndexes(shots)).toEqual([2, 3, 4]);
     expect(heroShotIndexes([...shots, { prompt: "One more shot of the burger." }])).toEqual([2, 3, 4]);
   });
+  it("also starts the picture at the shot that closes the burger with the top bun", () => {
+    const s = [{ prompt: "Patty smashed." }, { prompt: "Patty and cheese stacked on the bottom bun." }, { prompt: "The top sesame bun is lowered and pressed down." }, { prompt: "Slow push-in on the burger." }];
+    expect(heroShotIndexes(s)).toEqual([2, 3]);
+  });
   it("skips shots that already use a real photo", () => {
     expect(heroShotIndexes([{ prompt: "a" }, { prompt: "finished burger", referenceIndex: 0 }, { prompt: "hero burger" }])).toEqual([2]);
   });
@@ -22,5 +26,10 @@ describe("hero image for the finished dish", () => {
     expect(p).toContain("Hero shot of the finished burger");
     expect(p.toLowerCase()).toContain("no text, no logos");
     expect(p).not.toContain("No text, no signs.");
+  });
+  it("gives the first two shots a shared opening picture, except hero shots and real photos", () => {
+    expect(openerShotIndexes(shots, [2, 3, 4])).toEqual([0, 1]);
+    expect(openerShotIndexes(shots, [1, 2])).toEqual([0]);
+    expect(openerShotIndexes([{ prompt: "a", referenceIndex: 0 }, { prompt: "b" }], [])).toEqual([1]);
   });
 });

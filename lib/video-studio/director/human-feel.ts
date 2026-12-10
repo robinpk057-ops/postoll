@@ -12,7 +12,7 @@ export const HUMAN_FEEL_RULES: string[] = [
   "Music supports the place: a cafe is warm and light, a gym is hard and fast, a clinic is calm. No generic epic trailer music.",
   "Real details beat generic ones: use the business's real photos, real colours and real name wherever they exist.",
   "No fake claims: no invented prices, awards, reviews, before-and-after results or numbers.",
-  "Food: keep the same burger or dish identical in every shot (same layers, same size, cooked state in order: raw, then cooked). Grease and sauce are tiny drops, never a big liquid splash or crown. A hot cooking surface shows steam and small sparks.",
+  "Food: keep the same burger or dish identical in every shot (same layers, same size, cooked state in order: raw, then cooked). Grease and sauce are tiny drops, never a big liquid splash or crown. A hot cooking surface shows steam and small sparks. Cheese is one normal slice that slumps only a little at the edges, never a blanket or a flood that swallows the food. Film the whole build on one and the same surface (the same grill, board or counter), never switching to a white plate until the final serving shot. Keep the bun the same type in every shot. Before writing the shots, decide one exact dish description (for a burger: number of patties, cheese, toppings, bun type, and the surface) and repeat those same words in every shot that shows the dish, including the final hero shot. Never add or drop a patty, topping or sauce from one shot to the next, and never bring in a plate, paper or tray that earlier shots did not have.",
 ];
 
 export function humanFeelBrief(): string {
