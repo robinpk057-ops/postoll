@@ -3,7 +3,7 @@
  * extras stored on the job (captions, voice, music, grade). The planner that
  * fills job.plan comes later; this only reads what is there.
  */
-import { clipDur, type EditCaption, type EditClip, type EditPlan, type EditTransition, type EndCard, type Headline, type VoiceSegment } from "./edit-plan";
+import { clipDur, type PlanTypeLook, type EditCaption, type EditClip, type EditPlan, type EditTransition, type EndCard, type Headline, type VoiceSegment } from "./edit-plan";
 import { pickRecipe, seededRandom, type EditRecipe } from "./edit-recipes";
 
 export interface PlanShot {
@@ -23,6 +23,8 @@ export interface JobPlanExtras {
   /** Request for a generated instrumental track; filled into `music` by the worker. */
   musicPrompt?: string;
   musicTried?: boolean;
+  /** Text rule of the trend: only "bold" uses the big headline look. */
+  textMode?: "none" | "quote" | "bold";
   /** The written script; each shot may carry short on-screen headline text. */
   script?: { shots?: Array<{ overlayText?: string }> };
   /** Style pack id; picks the edit recipe (cut rhythm, transitions). */
@@ -31,6 +33,10 @@ export interface JobPlanExtras {
   cutaways?: string[];
   /** Makes the shuffle repeatable: the same job always gets the same edit. */
   seed?: string;
+  /** Text look (font, sizes) chosen from the style library. */
+  typeLook?: PlanTypeLook;
+  /** Edit rhythm id chosen from the style library (an edit recipe). */
+  recipe?: string;
   /** Tempo of the music; when set, every cut and transition lands on this beat grid. */
   musicBpm?: number;
   /** Requested video length in seconds. The edit is made to match it exactly. */
@@ -190,6 +196,17 @@ export function buildBeatMontage(
   const shotTimeline = ordered.map((_, seg) => cuts.reduce((a, c, i) => a + (c.seg === seg ? timeline[i] : 0), 0));
   cuts.forEach((c, i) => {
     const shot = ordered[c.seg];
+    if (shot.shot_type === "image_motion") {
+      // A real photo (e.g. the shop front with its sign) stays exact: the editor pushes in on it. The AI never touches it.
+      const k0 = clips.filter((x) => x.path === shot.output_url).length;
+      if (c.first) starts[c.seg] = Number((i === 0 ? 0 : bound[i - 1] - trans[i - 1].seconds).toFixed(2));
+      clips.push({
+        path: shot.output_url as string, inSec: 0, outSec: Number(timeline[i].toFixed(3)), hasAudio: false, still: true,
+        zoom: k0 % 2 === 0 ? { from: 1.0, to: 1.16 } : { from: 1.12, to: 1.3 },
+        focus: k0 % 2 === 0 ? { x: 0.55, y: 0.4 } : { x: 0.6, y: 0.3 },
+      });
+      return;
+    }
     // One speed per shot, so its footage fills exactly the beats it was given.
     const speed = Math.min(1.3, Math.max(0.8, shot.seconds / (shotTimeline[c.seg] || 1)));
     const window = timeline[i] * speed;
@@ -214,7 +231,7 @@ export function buildBeatMontage(
 export function buildBasicEditPlan(shots: PlanShot[], extras: JobPlanExtras = {}): EditPlan | null {
   const ordered = [...shots].sort((a, b) => a.idx - b.idx);
   if (!ordered.length || ordered.some((s) => !s.output_url)) return null;
-  const recipe = pickRecipe(extras.stylePack);
+  const recipe = pickRecipe(extras.stylePack, extras.recipe);
   const seed = extras.seed ?? "default";
   // With a known music tempo the edit is cut to the beat and made exactly the requested length.
   const endSec = extras.endCard?.lines?.length ? (extras.endCard.seconds > 0 ? extras.endCard.seconds : 2.5) : 0;
@@ -234,12 +251,13 @@ export function buildBasicEditPlan(shots: PlanShot[], extras: JobPlanExtras = {}
   const headlines: Headline[] = [];
   ordered.forEach((s, i) => {
     const text = extras.script?.shots?.[s.idx]?.overlayText?.trim();
-    if (text) headlines.push({ atSec: Number((montage.starts[i] + 0.25).toFixed(2)), durSec: Math.max(0.8, s.seconds - 0.7), parts: headlineParts(text) });
+    if (text) headlines.push({ atSec: Number((montage.starts[i] + 0.25).toFixed(2)), durSec: Math.max(0.8, s.seconds - 0.7), parts: headlineParts(text), ...(extras.textMode && extras.textMode !== "bold" ? { lux: true, durSec: Math.max(1, s.seconds - 0.4) } : {}) });
   });
   if (headlines.length) plan.headlines = headlines;
   if (extras.grade !== undefined) plan.grade = extras.grade;
   if (extras.theme) plan.theme = extras.theme;
-  if (extras.endCard?.lines?.length) plan.endCard = { lines: extras.endCard.lines, seconds: extras.endCard.seconds > 0 ? extras.endCard.seconds : 2.5, accent: extras.endCard.accent, bg: extras.endCard.bg };
+  if (extras.typeLook) plan.typeLook = extras.typeLook;
+  if (extras.endCard?.lines?.length) plan.endCard = { lines: extras.endCard.lines, seconds: extras.endCard.seconds > 0 ? extras.endCard.seconds : 2.5, accent: extras.endCard.accent, bg: extras.endCard.bg, anim: extras.endCard.anim };
   if (extras.voice?.url && extras.voice.segments?.length) {
     plan.voice = { path: extras.voice.url, segments: extras.voice.segments, gain: extras.voice.gain };
   }

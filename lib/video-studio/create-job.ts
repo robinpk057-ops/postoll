@@ -10,6 +10,13 @@ import { planVideo, type PlanDeps, type PlanRequest, type PlanResult } from "./p
 import { VIDEO_CAP_USD } from "./budget";
 import { endCardLines } from "./locked-facts";
 import { accentFor, pickStylePack } from "./style-packs";
+import { pickTrend, textModeFor, TRENDS } from "./trends";
+import { detectKind, pickKit, typeLookForPlan, LOOKS, TYPE_LOOKS, RHYTHMS } from "./style-library";
+import { briefForWriter, type DirectorBrief } from "./director/brief";
+import type { DirectorInput } from "./director/director";
+import { listedScenes } from "./script-writer";
+import { FILLER_BELOW_SEC } from "./planner";
+import { modelsForTier } from "./models";
 import { pickMusic } from "./music-profiles";
 import { assetBrief, chooseAssetsForVideo, orderedAssets, type BrandAsset } from "./brand-kit";
 import type { LockedFact } from "./locked-facts";
@@ -49,6 +56,8 @@ export interface CreateJobDeps {
   newId(): string;
   /** Marks the photos used by a saved job, so tomorrow's video picks different ones. */
   markAssetsUsed?(assetIds: string[]): Promise<void>;
+  /** The AI Director: decides concept, hook, story and style choices. Returns null on any failure (the seeded pick is used). */
+  director?(input: DirectorInput): Promise<DirectorBrief | null>;
 }
 
 export interface CreateJobInput {
@@ -61,6 +70,10 @@ export interface CreateJobInput {
   reviewMode?: boolean;
   /** A saved brand kit. Its locked facts, category and colour replace what the request carries. */
   brand?: { facts: LockedFact[]; category: string; accentHex: string | null; assets: BrandAsset[] };
+  /** Notes from studying the user's reference video, when they gave one. */
+  referenceNotes?: string;
+  /** Notes from trend research for this kind of business. */
+  trendNotes?: string[];
 }
 
 export type CreateJobResult =
@@ -78,11 +91,13 @@ export async function createVideoJob(deps: CreateJobDeps, input: CreateJobInput)
   let request = input.request;
   let referenceUrls = input.referenceUrls;
   let usedAssetIds: string[] = [];
+  let refKinds: string[] = [];
   if (input.brand) {
     const chosen = chooseAssetsForVideo(input.brand.assets);
     const picked = orderedAssets(chosen);
     referenceUrls = picked.map((a) => a.url);
     usedAssetIds = picked.map((a) => a.id);
+    refKinds = picked.map((a) => a.kind);
     request = {
       ...request,
       facts: input.brand.facts,
@@ -92,6 +107,36 @@ export async function createVideoJob(deps: CreateJobDeps, input: CreateJobInput)
       assetBrief: assetBrief(chosen),
     };
   }
+
+  // A trend template decides the kind of video (scene plan, text rule) before the script is written.
+  const packForTrend = pickStylePack(request.style, request.idea);
+  const kind = detectKind(request.style, request.idea, packForTrend.id);
+  let trend = pickTrend(packForTrend.id, key, [], kind, request.idea);
+  let kit = pickKit(kind, key);
+  let musicId: string | undefined;
+  let directorBrief: DirectorBrief | null = null;
+  if (deps.director) {
+    const fallbackMusic = pickMusic(packForTrend.id, key, undefined, kind).profile.id;
+    directorBrief = await deps.director({
+      idea: request.idea, kind, totalSeconds: request.totalSeconds, hasRealPhotos: referenceUrls.length > 0,
+      businessName: request.facts.find((f) => f.kind === "name")?.value,
+      referenceNotes: input.referenceNotes, trendNotes: input.trendNotes,
+      fallback: { trend, kit, music: fallbackMusic },
+    });
+    if (directorBrief) {
+      // The offer template is decided by the idea itself; everything else follows the Director's checked choices.
+      if (trend.id !== "offer-countdown") trend = TRENDS.find((t) => t.id === directorBrief!.trend) ?? trend;
+      kit = {
+        ...kit,
+        look: LOOKS.find((l) => l.id === directorBrief!.look) ?? kit.look,
+        type: TYPE_LOOKS.find((l) => l.id === directorBrief!.type) ?? kit.type,
+        rhythm: RHYTHMS.find((l) => l.id === directorBrief!.rhythm) ?? kit.rhythm,
+      };
+      musicId = directorBrief.music;
+    }
+  }
+  const directorText = directorBrief ? briefForWriter(directorBrief, { withStory: listedScenes(request.idea) < 2 }) : "";
+  request = { ...request, trendBrief: [trend.brief, directorText].filter(Boolean).join("\n"), textMode: textModeFor(trend, request.idea) };
 
   // The closing card takes its own seconds, so the AI footage is planned for the rest (no paying for footage that is cut).
   const cardSec = request.totalSeconds <= 12 ? 2 : 2.5;
@@ -110,7 +155,7 @@ export async function createVideoJob(deps: CreateJobDeps, input: CreateJobInput)
   const pack = pickStylePack(request.style, request.idea);
   const accent = accentFor(pack, request.brandAccent);
   // Music is chosen per video: a style for this kind of content with a seeded variation, at a known tempo.
-  const music = pickMusic(pack.id, key, planned.script.musicMood);
+  const music = pickMusic(pack.id, key, planned.script.musicMood, kind, musicId);
   const tier = request.tier === "premium" ? "premium" : "standard";
   const job: NewJobRow = {
     user_id: input.userId,
@@ -125,10 +170,18 @@ export async function createVideoJob(deps: CreateJobDeps, input: CreateJobInput)
       musicPrompt: music.prompt,
       musicBpm: music.bpm,
       stylePack: pack.id,
+      trend: trend.id,
+      contentKind: kind,
+      ...(directorBrief ? { director: directorBrief } : {}),
+      look: kit.look.id,
+      typeLook: typeLookForPlan(kit.type),
+      typeLookId: kit.type.id,
+      recipe: kit.rhythm.recipe,
+      textMode: request.textMode,
       theme: { accent },
-      grade: pack.grade,
+      grade: kit.look.grade,
       // The closing card is drawn by the editor, only from what the user typed.
-      ...(endCardLines(request.facts).length ? { endCard: { lines: endCardLines(request.facts), seconds: cardSec, accent, bg: pack.endCardBg } } : {}),
+      ...(endCardLines(request.facts).length ? { endCard: { lines: endCardLines(request.facts), seconds: cardSec, accent, bg: pack.endCardBg, ...(trend.letters ? { anim: "letters" as const } : {}) } } : {}),
     },
     scheduled_for: input.scheduledFor.toISOString(),
     start_at: schedule.startAt.toISOString(),
@@ -141,11 +194,12 @@ export async function createVideoJob(deps: CreateJobDeps, input: CreateJobInput)
   };
   const shots: NewShotRow[] = planned.script.shots.map((s, idx) => {
     const frame = s.referenceIndex !== undefined ? referenceUrls[s.referenceIndex] ?? null : null;
-    const isPhoto = s.motion === "photo" && frame !== null;
+    // The first shot from a real shop-front photo keeps the photo exact (the editor pushes in on it), so a sign or logo can never be redrawn by AI.
+    const isPhoto = frame !== null && (s.motion === "photo" || (idx === 0 && s.referenceIndex !== undefined && refKinds[s.referenceIndex] === "exterior"));
     return {
     idx,
     shot_type: isPhoto ? "image_motion" : "video",
-    model: isPhoto ? null : planned.modelId,
+    model: isPhoto ? null : s.seconds < FILLER_BELOW_SEC ? (modelsForTier("filler")[0]?.id ?? planned.modelId) : planned.modelId,
     prompt: s.prompt,
     seconds: Math.max(1, Math.round(s.seconds)),
     first_frame_url: frame,

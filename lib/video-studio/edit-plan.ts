@@ -62,9 +62,18 @@ export interface Headline {
   atSec: number;
   durSec: number;
   parts: HeadlinePart[];
+  /** Quiet luxury look: small, widely spaced, one colour, slow fade, in the lower third. */
+  lux?: boolean;
+}
+
+/** Text look picked from the style library: font and sizes for headlines, the quote line and spoken captions. */
+export interface PlanTypeLook {
+  fontName: string; bold: boolean; upper: boolean;
+  headSize: number; quoteSize: number; capSize: number; spacing: number; outline: number;
 }
 
 export interface EditPlan {
+  typeLook?: PlanTypeLook;
   width: number;
   height: number;
   fps: number;
@@ -104,6 +113,8 @@ export interface EndCard {
   /** RRGGBB colour for the name line, and the background. */
   accent?: string;
   bg?: string;
+  /** letters = the first line (the name) pops in letter by letter with a small overshoot, in the editor. */
+  anim?: "letters";
 }
 
 export const DEFAULT_GRADE = "eq=contrast=1.06:saturation=1.12:gamma=0.98,unsharp=5:5:0.5:5:5:0.0,vignette=PI/6";
@@ -170,19 +181,28 @@ const okHex = (v: string | undefined): v is string => typeof v === "string" && /
 
 /** Word-by-word karaoke captions: spoken words turn yellow. */
 export function buildAss(p: EditPlan): string {
-  const st = p.captionStyle ?? { fontName: "Poppins", fontSize: 104, marginV: 420 };
+  const tl = p.typeLook;
+  const st = p.captionStyle ?? { fontName: tl?.fontName ?? "Poppins", fontSize: tl?.capSize ?? 104, marginV: 420 };
+  const bold = tl && !tl.bold ? 0 : -1;
+  const T = (s: string): string => (tl?.upper ? s.toUpperCase() : s);
   const lines = [
     "[Script Info]", "ScriptType: v4.00+", `PlayResX: ${p.width}`, `PlayResY: ${p.height}`, "",
     "[V4+ Styles]",
     "Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding",
-    `Style: Cap,${cleanAss(st.fontName)},${Math.round(st.fontSize)},&H00${okHex(p.theme?.accent) ? bgr(p.theme.accent) : "00DCFF"},&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,8,3,2,60,60,${Math.round(st.marginV)},1`,
-    "Style: Head,Poppins,150,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,7,3,8,70,70,330,1",
+    `Style: Cap,${cleanAss(st.fontName)},${Math.round(st.fontSize)},&H00${okHex(p.theme?.accent) ? bgr(p.theme.accent) : "00DCFF"},&H00FFFFFF,&H00000000,&H80000000,${bold},0,0,0,100,100,0,0,1,8,3,2,60,60,${Math.round(st.marginV)},1`,
+    `Style: Head,${cleanAss(tl?.fontName ?? "Poppins")},${tl?.headSize ?? 150},&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,${bold},0,0,0,100,100,0,0,1,${(tl?.outline ?? 5) + 2},3,8,70,70,330,1`,
+    `Style: Lux,${cleanAss(tl?.fontName ?? "Poppins")},${tl?.quoteSize ?? 80},&H00FFFFFF,&H00FFFFFF,&H00000000,&HA0000000,${bold},0,0,0,100,100,${tl?.spacing ?? 7},0,1,${tl?.outline ?? 5},3,2,80,80,430,1`,
     "", "[Events]",
     "Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text",
   ];
   for (const h of p.headlines ?? []) {
+    if (h.lux) {
+      const t = T(h.parts.map((x) => cleanAss(x.text)).join(" ").trim());
+      if (t) lines.push(`Dialogue: 1,${assTime(h.atSec)},${assTime(h.atSec + h.durSec)},Lux,,0,0,0,,{\\fad(600,500)}${t}`);
+      continue;
+    }
     const text = h.parts
-      .map((part) => `{\\c${part.accent ? `&H${okHex(p.theme?.accent) ? bgr(p.theme.accent) : "FFC800"}&` : "&HFFFFFF&"}}${cleanAss(part.text)}`)
+      .map((part) => `{\\c${part.accent ? `&H${okHex(p.theme?.accent) ? bgr(p.theme.accent) : "FFC800"}&` : "&HFFFFFF&"}}${T(cleanAss(part.text))}`)
       .join(" ");
     if (!text.trim()) continue;
     lines.push(`Dialogue: 1,${assTime(h.atSec)},${assTime(h.atSec + h.durSec)},Head,,0,0,0,,{\\fad(90,140)\\fscx72\\fscy72\\t(0,200,\\fscx100\\fscy100)}${text}`);
@@ -196,7 +216,7 @@ export function buildAss(p: EditPlan): string {
     cap.words.forEach((w, j) => {
       const next = j < cap.words.length - 1 ? cap.words[j + 1].startSec : w.endSec;
       const cs = Math.max(8, Math.round((Math.min(next, w.startSec + 0.9) - w.startSec) * 100));
-      text += `{\\k${cs}}${cleanAss(w.text)} `;
+      text += `{\\k${cs}}${T(cleanAss(w.text))} `;
     });
     lines.push(`Dialogue: 0,${assTime(start)},${assTime(end)},Cap,,0,0,0,,{\\fad(100,140)\\fscx80\\fscy80\\t(0,160,\\fscx100\\fscy100)}${text.trim()}`);
   }
@@ -361,6 +381,18 @@ export function buildEndCardAss(card: EndCard, width: number, height: number): s
   lines.forEach((text, i) => {
     const y = Math.round(top + i * gap);
     const start = assTime(0.15 + i * 0.18);
+    if (i === 0 && card.anim === "letters") {
+      // Each letter scales in from nothing with a small overshoot, 70 ms after the one before.
+      // As large as fits the width: short names up to 190, long names shrink.
+      const nameSize = Math.max(70, Math.min(240, Math.floor((width - 180) / (Math.max(1, Array.from(text).length) * 0.45))));
+      const letters = Array.from(text).map((ch, k) => {
+        if (ch === " ") return ch;
+        const t0 = k * 70;
+        return `{\\fscx0\\fscy0\\t(${t0},${t0 + 140},\\fscx125\\fscy125)\\t(${t0 + 140},${t0 + 240},\\fscx100\\fscy100)}${ch}`;
+      }).join("");
+      out.push(`Dialogue: 0,${start},${end},Name,,0,0,0,,{\\an5\\pos(${Math.round(width / 2)},${y})\\fsp6\\fs${nameSize}\\fad(80,200)}${letters}`);
+      return;
+    }
     out.push(`Dialogue: 0,${start},${end},${i === 0 ? "Name" : "Info"},,0,0,0,,{\\an5\\pos(${Math.round(width / 2)},${y})\\fad(260,200)}${text}`);
   });
   return out.join("\n");

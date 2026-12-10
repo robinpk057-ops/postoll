@@ -6,6 +6,7 @@ import { createScriptWriter } from "./script-writer";
 import type { CreateJobDeps, CreateJobInput } from "./create-job";
 import type { BrandAsset } from "./brand-kit";
 import { lockFacts } from "./locked-facts";
+import { createDirector } from "./director/director";
 
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 
@@ -34,6 +35,36 @@ async function chat(p: { system: string; user: string }): Promise<string> {
   return text;
 }
 
+/**
+ * The Director talks to Claude. With ANTHROPIC_API_KEY it calls Anthropic directly; otherwise it uses
+ * Claude through OpenRouter with the key already in use. Set VIDEO_DIRECTOR_DISABLED=1 to turn it off.
+ */
+async function directorChat(p: { system: string; user: string }): Promise<string> {
+  const anthropicKey = (process.env.ANTHROPIC_API_KEY || "").trim();
+  if (anthropicKey) {
+    const res = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: { "x-api-key": anthropicKey, "anthropic-version": "2023-06-01", "content-type": "application/json" },
+      body: JSON.stringify({ model: process.env.ANTHROPIC_DIRECTOR_MODEL?.trim() || "claude-sonnet-5-5", max_tokens: 1400, temperature: 0.8, system: p.system, messages: [{ role: "user", content: p.user }] }),
+    });
+    const j = (await res.json().catch(() => ({}))) as { content?: Array<{ type?: string; text?: string }> };
+    const t = j.content?.find((c) => c.type === "text")?.text;
+    if (!res.ok || typeof t !== "string") throw new Error(`director_anthropic_${res.status}`);
+    return t;
+  }
+  const key = (process.env.OPENROUTER_API_KEY || "").trim();
+  if (!key) throw new Error("no_director_key");
+  const res = await fetch(OPENROUTER_URL, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ model: process.env.OPENROUTER_DIRECTOR_MODEL?.trim() || "anthropic/claude-sonnet-5.5", temperature: 0.8, max_tokens: 1400, messages: [{ role: "system", content: p.system }, { role: "user", content: p.user }] }),
+  });
+  const j = (await res.json().catch(() => ({}))) as { choices?: Array<{ message?: { content?: string } }> };
+  const t = j.choices?.[0]?.message?.content;
+  if (!res.ok || typeof t !== "string") throw new Error(`director_openrouter_${res.status}`);
+  return t;
+}
+
 /** Loads a brand kit the user owns, with its photos. Null if it is not theirs or does not exist. */
 export async function loadBrandKit(userId: string, kitId: string): Promise<CreateJobInput["brand"] | null> {
   const client = db();
@@ -56,6 +87,7 @@ export async function loadBrandKit(userId: string, kitId: string): Promise<Creat
 export function createJobDeps(): CreateJobDeps {
   return {
     planDeps: { writeScript: createScriptWriter(chat) },
+    ...(process.env.VIDEO_DIRECTOR_DISABLED === "1" ? {} : { director: createDirector(directorChat, (m) => console.warn("[video-director]", m)) }),
     newId: () => randomUUID().slice(0, 8),
 
     async findJobByKey(userId, key) {

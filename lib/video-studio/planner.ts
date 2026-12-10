@@ -15,6 +15,9 @@ import { runSafetyGate, type AiCheck, type GateIssue, type ScriptShot } from "./
 import { checkBudget, VIDEO_CAP_USD } from "./budget";
 import { estimateClipCostUsd, modelsForTier } from "./models";
 
+/** Shots shorter than this are quick inserts made by the cheap filler model; longer ones are hero shots. */
+export const FILLER_BELOW_SEC = 4;
+
 export type VoiceMode = "none" | "narrator" | "characters";
 
 export interface PlanRequest {
@@ -31,6 +34,10 @@ export interface PlanRequest {
   brandAccent?: string;
   /** Which real photos are available and what they show, in the user's exact words. */
   assetBrief?: string;
+  /** Creative template chosen for this video: scene plan for the script writer. */
+  trendBrief?: string;
+  /** none = no words on the picture, quote = one closing line only, bold = a headline per scene. */
+  textMode?: "none" | "quote" | "bold";
 }
 
 export interface PlannedShot extends ScriptShot {
@@ -133,7 +140,10 @@ export async function planVideo(req: PlanRequest, deps: PlanDeps): Promise<PlanR
   const maxClip = Math.max(...model.durations);
   // A shot longer than the model allows is split later, so it is costed per second (never under-counted).
   const isPhoto = (s: PlannedShot) => s.motion === "photo" && s.referenceIndex !== undefined;
-  const shotCost = (sec: number) => (sec > maxClip ? sec * model.costPerSecondUsd : estimateClipCostUsd(model.id, sec));
+  const filler = modelsForTier("filler")[0];
+  const shotCost = (sec: number) =>
+    sec < FILLER_BELOW_SEC && filler ? estimateClipCostUsd(filler.id, sec)
+    : sec > maxClip ? sec * model.costPerSecondUsd : estimateClipCostUsd(model.id, sec);
   const estimateUsd = Number(script.shots.reduce((sum, s) => sum + (isPhoto(s) ? 0 : shotCost(s.seconds)), 0).toFixed(4));
   const cap = req.tier === "premium" ? VIDEO_CAP_USD.premium : VIDEO_CAP_USD.standard;
   const budget = checkBudget({ nextCostUsd: estimateUsd, videoSpentUsd: 0, videoCapUsd: cap, userDaySpentUsd: 0, userDayCapUsd: cap, globalDaySpentUsd: 0, globalDayCapUsd: cap });

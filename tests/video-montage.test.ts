@@ -81,7 +81,7 @@ describe("recipes", () => {
     expect(pickRecipe(undefined).id).toBe("story");
   });
   it("only uses transitions the renderer supports", () => {
-    const ok = new Set(["fade", "smoothleft", "smoothright", "wipeleft", "wiperight", "dissolve", "fadeblack", "slideleft", "slideright", "slideup", "circleopen", "pixelize", "hblur"]);
+    const ok = new Set(["fade", "smoothleft", "smoothright", "wipeleft", "wiperight", "dissolve", "fadeblack", "slideleft", "slideright", "slideup", "circleopen", "pixelize", "hblur", "fadewhite"]);
     for (const r of Object.values(RECIPES)) for (const t of r.transitions) expect(ok.has(t)).toBe(true);
   });
   it("seeded random is repeatable", () => {

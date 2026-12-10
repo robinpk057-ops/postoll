@@ -1,0 +1,69 @@
+/**
+ * The AI Director. One call per video: given the business, the idea, what trend research and
+ * any reference video say, it decides the concept, hook, story beats and every style choice,
+ * from the real library only. It never throws: on any failure the video gets the seeded pick.
+ * The model call is injected, so it works with Claude through Anthropic directly or OpenRouter.
+ */
+import { capabilityBrief } from "./capabilities";
+import { humanFeelBrief } from "./human-feel";
+import { allowedFor, parseBrief, type DirectorBrief, type FallbackPick } from "./brief";
+import type { ContentKind } from "../style-library";
+
+export interface DirectorInput {
+  idea: string;
+  kind: ContentKind;
+  businessName?: string;
+  totalSeconds: number;
+  hasRealPhotos: boolean;
+  /** Notes from weekly trend research for this kind of business (newest first). */
+  trendNotes?: string[];
+  /** Notes from analysing the user's reference video, if any. */
+  referenceNotes?: string;
+  /** Combinations used in this business's last videos, so the Director avoids repeating them. */
+  recent?: { trend?: string[]; look?: string[]; type?: string[]; music?: string[] };
+  fallback: FallbackPick;
+}
+
+export type DirectorChat = (p: { system: string; user: string }) => Promise<string>;
+
+export function buildDirectorPrompt(i: DirectorInput): { system: string; user: string } {
+  const a = allowedFor(i.kind);
+  const system = [
+    "You are the creative director of a short-form video studio for small businesses. You decide the concept and the style; other tools make the footage and the edit.",
+    "Think like a professional editor: what stops the scroll, what the story is, what the viewer should feel, and what would make this video clearly better than a generic AI video. Return strict JSON only.",
+    "You may choose ONLY from these ids (they are the styles that suit this kind of business):",
+    `trend: ${a.trend.join(", ")}`,
+    `look: ${a.look.join(", ")}`,
+    `type: ${a.type.join(", ")}`,
+    `rhythm: ${a.rhythm.join(", ")}`,
+    `music: ${a.music.join(", ")}`,
+    "What the editor can really do today:",
+    capabilityBrief(),
+    "Rules for a video that does not feel AI-made:",
+    humanFeelBrief(),
+    "Never copy a reference's footage, text, logos or music; take only the idea. Never invent facts about the business.",
+    'Return: {"concept": string, "hook": string, "story": string[], "trend": id, "look": id, "type": id, "rhythm": id, "music": id, "humanFeel": string[], "avoid": string[]}',
+    "concept: one sentence. hook: what the first second shows and sounds like. story: 3 to 6 beats. humanFeel: the concrete choices you made so it feels filmed by a person. avoid: what NOT to show.",
+  ].join("\n");
+  const user = [
+    `Business kind: ${i.kind}${i.businessName ? ` (${i.businessName})` : ""}`,
+    `Idea from the owner: ${i.idea}`,
+    `Length: ${i.totalSeconds} seconds. Real photos available: ${i.hasRealPhotos ? "yes" : "no"}.`,
+    i.trendNotes?.length ? `Current trend research:\n${i.trendNotes.slice(0, 6).map((n) => `- ${n}`).join("\n")}` : "",
+    i.referenceNotes ? `Reference video study:\n${i.referenceNotes}` : "",
+    i.recent ? `Recently used (avoid repeating): ${JSON.stringify(i.recent)}` : "",
+  ].filter(Boolean).join("\n");
+  return { system, user };
+}
+
+export function createDirector(chat: DirectorChat, log: (m: string) => void = () => {}) {
+  return async function direct(input: DirectorInput): Promise<DirectorBrief | null> {
+    try {
+      const text = await chat(buildDirectorPrompt(input));
+      return parseBrief(text, allowedFor(input.kind), input.fallback);
+    } catch (e) {
+      log(`director_failed: ${e instanceof Error ? e.message : String(e)}`);
+      return null;
+    }
+  };
+}

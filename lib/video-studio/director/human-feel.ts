@@ -1,0 +1,19 @@
+/**
+ * What makes a video feel made by a person instead of generated. These rules go into every
+ * Director prompt, and the Director must answer with the concrete choices it makes for them.
+ */
+export const HUMAN_FEEL_RULES: string[] = [
+  "Imperfection is real: slight handheld sway, natural light, a little grain. Avoid perfectly smooth, perfectly symmetrical, glossy 'AI render' footage.",
+  "Show hands, objects, places and details rather than long close shots of faces. Never ask for a talking face, crowds, readable writing or many fingers in focus.",
+  "Pick ONE restrained colour palette for the whole video (two main colours plus the brand accent). No rainbow grading.",
+  "Use at most two type styles in a video, and keep on-screen words few. Text that explains what the picture already shows is clutter.",
+  "Open on the most appetising or surprising frame, not a logo. Sound is part of the hook: a pour, a crack, a click, a street sound.",
+  "Let the pacing breathe: a quick run of cuts, then one longer held shot, then the payoff. Do not cut at a metronome speed for the whole video.",
+  "Music supports the place: a cafe is warm and light, a gym is hard and fast, a clinic is calm. No generic epic trailer music.",
+  "Real details beat generic ones: use the business's real photos, real colours and real name wherever they exist.",
+  "No fake claims: no invented prices, awards, reviews, before-and-after results or numbers.",
+];
+
+export function humanFeelBrief(): string {
+  return HUMAN_FEEL_RULES.map((r, i) => `${i + 1}. ${r}`).join("\n");
+}
