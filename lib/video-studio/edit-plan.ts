@@ -5,6 +5,8 @@
  * to test, and the same plan always renders the same video.
  */
 
+import { fontTag, scriptFont } from "./scripts";
+
 export interface EditClip {
   path: string;
   inSec: number;
@@ -207,14 +209,14 @@ export function buildAss(p: EditPlan): string {
         if (best >= 0) ws[best].a = true;
       }
       const t = ws.map((x) => (x.a ? `{\\c&H${accentC}&\\fscx112\\fscy112}${T(x.w)}{\\c&HFFFFFF&\\fscx100\\fscy100}` : T(x.w))).join(" ").trim();
-      if (t) lines.push(`Dialogue: 1,${assTime(h.atSec)},${assTime(h.atSec + h.durSec)},Lux,,0,0,0,,{\\fad(300,400)\\fscx90\\fscy90\\t(0,240,\\fscx100\\fscy100)}${t}`);
+      if (t) lines.push(`Dialogue: 1,${assTime(h.atSec)},${assTime(h.atSec + h.durSec)},Lux,,0,0,0,,{${fontTag(ws.map((x) => x.w).join(" "))}\\fad(300,400)\\fscx90\\fscy90\\t(0,240,\\fscx100\\fscy100)}${t}`);
       continue;
     }
     const text = h.parts
       .map((part) => `{\\c${part.accent ? `&H${okHex(p.theme?.accent) ? bgr(p.theme.accent) : "FFC800"}&` : "&HFFFFFF&"}}${T(cleanAss(part.text))}`)
       .join(" ");
     if (!text.trim()) continue;
-    lines.push(`Dialogue: 1,${assTime(h.atSec)},${assTime(h.atSec + h.durSec)},Head,,0,0,0,,{\\fad(90,140)\\fscx72\\fscy72\\t(0,200,\\fscx100\\fscy100)}${text}`);
+    lines.push(`Dialogue: 1,${assTime(h.atSec)},${assTime(h.atSec + h.durSec)},Head,,0,0,0,,{${fontTag(h.parts.map((x) => x.text).join(" "))}\\fad(90,140)\\fscx72\\fscy72\\t(0,200,\\fscx100\\fscy100)}${text}`);
   }
   for (const cap of p.captions ?? []) {
     if (!cap.words.length) continue;
@@ -227,7 +229,7 @@ export function buildAss(p: EditPlan): string {
       const cs = Math.max(8, Math.round((Math.min(next, w.startSec + 0.9) - w.startSec) * 100));
       text += `{\\k${cs}}${T(cleanAss(w.text))} `;
     });
-    lines.push(`Dialogue: 0,${assTime(start)},${assTime(end)},Cap,,0,0,0,,{\\fad(100,140)\\fscx80\\fscy80\\t(0,160,\\fscx100\\fscy100)}${text.trim()}`);
+    lines.push(`Dialogue: 0,${assTime(start)},${assTime(end)},Cap,,0,0,0,,{${fontTag(cap.words.map((w) => w.text).join(" "))}\\fad(100,140)\\fscx80\\fscy80\\t(0,160,\\fscx100\\fscy100)}${text.trim()}`);
   }
   return lines.join("\n");
 }
@@ -390,7 +392,7 @@ export function buildEndCardAss(card: EndCard, width: number, height: number): s
   lines.forEach((text, i) => {
     const y = Math.round(top + i * gap);
     const start = assTime(0.15 + i * 0.18);
-    if (i === 0 && card.anim === "letters") {
+    if (i === 0 && card.anim === "letters" && !scriptFont(text)) {
       // Each letter scales in from nothing with a small overshoot, 70 ms after the one before.
       // As large as fits the width: short names up to 190, long names shrink.
       const nameSize = Math.max(70, Math.min(240, Math.floor((width - 180) / (Math.max(1, Array.from(text).length) * 0.45))));
@@ -402,7 +404,7 @@ export function buildEndCardAss(card: EndCard, width: number, height: number): s
       out.push(`Dialogue: 0,${start},${end},Name,,0,0,0,,{\\an5\\pos(${Math.round(width / 2)},${y})\\fsp6\\fs${nameSize}\\fad(80,200)}${letters}`);
       return;
     }
-    out.push(`Dialogue: 0,${start},${end},${i === 0 ? "Name" : "Info"},,0,0,0,,{\\an5\\pos(${Math.round(width / 2)},${y})\\fad(260,200)}${text}`);
+    out.push(`Dialogue: 0,${start},${end},${i === 0 ? "Name" : "Info"},,0,0,0,,{${fontTag(text)}\\an5\\pos(${Math.round(width / 2)},${y})\\fad(260,200)}${text}`);
   });
   return out.join("\n");
 }

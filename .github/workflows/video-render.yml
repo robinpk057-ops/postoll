@@ -20,6 +20,8 @@ jobs:
           node-version: 24
       - name: Install ffmpeg
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: Fonts for Malayalam, Hindi, Tamil and Arabic captions (Noto, open font licence)
+        run: sudo apt-get install -y -qq fonts-noto-core
       - name: Caption font (Poppins, open font licence)
         run: |
           mkdir -p assets/fonts

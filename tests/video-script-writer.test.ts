@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildPrompt, createScriptWriter, parseScript } from "../lib/video-studio/script-writer";
+import { buildPrompt, createScriptWriter, hasUnsupportedScript, parseScript } from "../lib/video-studio/script-writer";
 import { lockFacts } from "../lib/video-studio/locked-facts";
 import type { PlanRequest } from "../lib/video-studio/planner";
 
@@ -52,3 +52,27 @@ describe("script writer", () => {
     expect(seen).toContain("Spise Garden");
   });
 });
+
+describe("languages", () => {
+  const two = { ...req, totalSeconds: 4, textMode: "bold" as const };
+  const out = (o1: string, o2: string) => parseScript(json({ title: "t", caption: "c", shots: [{ prompt: "a", seconds: 2, overlayText: o1 }, { prompt: "b", seconds: 2, overlayText: o2 }] }), two);
+  it("tells the writer to use the language of the idea and keep camera notes in English", () => {
+    const p = buildPrompt(req);
+    expect(p.system).toContain("LANGUAGE:");
+    expect(p.system).toContain("Shot prompts are always in English");
+  });
+  it("keeps captions in Latin, Malayalam, Devanagari, Tamil and Arabic, and leaves out scripts we cannot draw yet", () => {
+    expect(hasUnsupportedScript("¡Prueba hoy, ação já!")).toBe(false);
+    expect(hasUnsupportedScript("Çok lezzetli")).toBe(false);
+    expect(hasUnsupportedScript("ഇന്ന് തന്നെ")).toBe(false);
+    expect(hasUnsupportedScript("आज ही आइए")).toBe(false);
+    expect(hasUnsupportedScript("இன்றே வாருங்கள்")).toBe(false);
+    expect(hasUnsupportedScript("قهوة طازجة كل صباح")).toBe(false);
+    expect(hasUnsupportedScript("今日だけ")).toBe(true);
+    const s = out("¡Prueba hoy!", "今日だけ");
+    expect(s.shots[0].overlayText).toBe("¡Prueba hoy!");
+    expect(s.shots[1].overlayText).toBeUndefined();
+    expect(out("ഇന്ന് തന്നെ", "قهوة").shots[0].overlayText).toBe("ഇന്ന് തന്നെ");
+  });
+});
+

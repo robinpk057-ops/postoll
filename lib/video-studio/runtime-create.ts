@@ -7,6 +7,7 @@ import type { CreateJobDeps, CreateJobInput } from "./create-job";
 import type { BrandAsset } from "./brand-kit";
 import { lockFacts } from "./locked-facts";
 import { createDirector } from "./director/director";
+import { createKindClassifier } from "./director/kind";
 
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 
@@ -121,6 +122,7 @@ export function createJobDeps(): CreateJobDeps {
   return {
     planDeps: { writeScript: createScriptWriter(chat) },
     ...(process.env.VIDEO_DIRECTOR_DISABLED === "1" ? {} : (() => { const d = createDirector(directorChat, (m) => console.warn("[video-director]", m)); return { director: d, directorError: d.error }; })()),
+    ...(process.env.VIDEO_DIRECTOR_DISABLED === "1" ? {} : { classifyKind: createKindClassifier(directorChat) }),
     ...(process.env.HERO_IMAGE_DISABLED === "1" ? {} : { heroImage }),
     newId: () => randomUUID().slice(0, 8),
 

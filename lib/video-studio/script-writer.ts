@@ -3,6 +3,7 @@
  * Parsing and tidying are pure and tested; the network call is injected.
  */
 import type { PlanRequest, PlannedShot, ScriptWriter, WrittenScript } from "./planner";
+import { hasUnsupportedScript } from "./scripts";
 
 const MIN_SHOT = 2;
 const MAX_SHOT = 10;
@@ -12,6 +13,8 @@ export function listedScenes(idea: string): number {
   const nums = new Set((idea.match(/\((\d{1,2})\)/g) ?? []).map((m) => Number(m.replace(/\D/g, ""))));
   return nums.size;
 }
+
+export { hasUnsupportedScript };
 
 export function buildPrompt(req: PlanRequest, feedback?: string[]): { system: string; user: string } {
   const facts = req.facts.map((f) => `- ${f.kind}: ${f.value}`).join("\n") || "(none)";
@@ -36,6 +39,7 @@ export function buildPrompt(req: PlanRequest, feedback?: string[]): { system: st
         : `TREND FOR THIS VIDEO (follow it): ${req.trendBrief}`
       : "",
     "FACTS BELOW ARE LOCKED. Copy them letter for letter, with the same spelling, capitals and digits. Never translate, shorten or 'fix' them. Do not invent names, addresses, phone numbers, prices or claims.",
+    "LANGUAGE: write title, caption, overlayText and narration in the language the user's idea is written in, or the language they ask for. Shot prompts are always in English. Locked facts stay exactly as given.",
     "Open with a hook in the first shot. End with a clear closing beat. Vary the shots (close-up, wide, movement).",
     req.voiceMode === "narrator" ? "Also write narration: one continuous script of about 2.5 words per second, matching the total length." : "Do not write narration.",
     "musicMood: 3 to 8 words describing the instrumental background music (genre, mood, tempo). No artist or song names.",
@@ -86,6 +90,9 @@ export function parseScript(text: string, req: PlanRequest): WrittenScript {
     if (usedRefs.has(sh.referenceIndex)) delete sh.referenceIndex;
     else usedRefs.add(sh.referenceIndex);
   });
+
+  // Words in a script we cannot draw yet (Chinese, Japanese, Thai and so on) would show as empty boxes, so they are left out.
+  shots.forEach((s) => { if (s.overlayText && hasUnsupportedScript(s.overlayText)) delete s.overlayText; });
 
   // Enforce the text rule, whatever the model wrote.
   if (req.textMode === "none") shots.forEach((s) => { delete s.overlayText; });

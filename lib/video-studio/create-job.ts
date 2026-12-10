@@ -11,7 +11,7 @@ import { VIDEO_CAP_USD } from "./budget";
 import { endCardLines } from "./locked-facts";
 import { accentFor, pickStylePack } from "./style-packs";
 import { pickTrend, textModeFor, extractQuote, TRENDS } from "./trends";
-import { detectKind, pickKit, typeLookForPlan, rotate, KIND_MUSIC, LOOKS, TYPE_LOOKS, RHYTHMS } from "./style-library";
+import { detectKind, pickKit, typeLookForPlan, rotate, KIND_MUSIC, LOOKS, TYPE_LOOKS, RHYTHMS, type ContentKind } from "./style-library";
 import { briefForWriter, type DirectorBrief } from "./director/brief";
 import type { DirectorInput } from "./director/director";
 import { listedScenes } from "./script-writer";
@@ -59,6 +59,8 @@ export interface CreateJobDeps {
   markAssetsUsed?(assetIds: string[]): Promise<void>;
   /** The AI Director: decides concept, hook, story and style choices. Returns null on any failure (the seeded pick is used). */
   director?(input: DirectorInput): Promise<DirectorBrief | null>;
+  /** Names the business type from the idea in any language (used only when the English word lists find nothing). */
+  classifyKind?(idea: string, businessName?: string): Promise<ContentKind>;
   /** Why the last Director call returned nothing (saved in the plan so a failure is never silent). */
   directorError?(): string | undefined;
   /** Makes one reference picture of the finished dish and returns its public URL (null on any failure: the video is then made without it). */
@@ -117,7 +119,9 @@ export async function createVideoJob(deps: CreateJobDeps, input: CreateJobInput)
 
   // A trend template decides the kind of video (scene plan, text rule) before the script is written.
   const packForTrend = pickStylePack(request.style, request.idea);
-  const kind = detectKind(request.style, request.idea, packForTrend.id);
+  let kind = detectKind(request.style, request.idea, packForTrend.id);
+  // The word lists only know English: when they find nothing, one tiny model call names the business type in any language.
+  if (kind === "general" && deps.classifyKind) kind = await deps.classifyKind(request.idea, request.facts.find((f) => f.kind === "name")?.value);
   const recent = input.recent ?? {};
   let trend = pickTrend(packForTrend.id, key, recent.trend ?? [], kind, request.idea);
   let kit = pickKit(kind, key, recent, trend.tone);
@@ -212,6 +216,8 @@ export async function createVideoJob(deps: CreateJobDeps, input: CreateJobInput)
       stylePack: pack.id,
       trend: trend.id,
       contentKind: kind,
+      ...(directorBrief?.engine ? { engine: directorBrief.engine, engineBuilt: directorBrief.engine === "footage" } : {}),
+      ...(directorBrief?.language ? { language: directorBrief.language } : {}),
       ...(directorBrief ? { director: directorBrief } : deps.director ? { directorError: deps.directorError?.() ?? "no_answer" } : {}),
       look: kit.look.id,
       typeLook: typeLookForPlan(kit.type),

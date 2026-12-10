@@ -6,6 +6,10 @@
 import { LOOKS, RHYTHMS, TYPE_LOOKS, KIND_MUSIC, type ContentKind, type StyleKit } from "../style-library";
 import { TRENDS, type Trend } from "../trends";
 
+/** The ways a video can be made. Only "footage" is built today; the Director's choice is saved so we can see which engines the ideas ask for. */
+export const ENGINES = ["footage", "motion", "cartoon", "photo-motion", "mixed"] as const;
+export type Engine = (typeof ENGINES)[number];
+
 export interface DirectorBrief {
   concept: string;
   hook: string;
@@ -17,6 +21,12 @@ export interface DirectorBrief {
   music: string;
   humanFeel: string[];
   avoid: string[];
+  /** Language of the owner's idea (or the one they asked for): a short code like "en", "ml", "hi". Words in the video are written in it. */
+  language?: string;
+  languageName?: string;
+  /** Which engine suits this idea best, and why. */
+  engine?: Engine;
+  engineReason?: string;
   /** Where each choice came from: "director" if the model's answer was valid, else "fallback". */
   source: Record<"trend" | "look" | "type" | "rhythm" | "music", "director" | "fallback">;
 }
@@ -47,6 +57,11 @@ function extractJson(text: string): unknown {
 
 export interface FallbackPick { trend: Trend; kit: StyleKit; music: string }
 
+const langCode = (v: unknown): string => {
+  const c = str(v, 12).toLowerCase();
+  return /^[a-z]{2,3}(-[a-z]{2,4})?$/.test(c) ? c : "";
+};
+
 export function parseBrief(text: string, allowed: AllowedIds, fallback: FallbackPick): DirectorBrief {
   const o = extractJson(text) as Record<string, unknown>;
   const pick = (key: keyof AllowedIds, fb: string): [string, "director" | "fallback"] => {
@@ -65,6 +80,9 @@ export function parseBrief(text: string, allowed: AllowedIds, fallback: Fallback
     trend, look, type, rhythm, music,
     humanFeel: list(o.humanFeel, 6, 200),
     avoid: list(o.avoid, 6, 160),
+    ...(langCode(o.language) ? { language: langCode(o.language), languageName: str(o.languageName, 40) || langCode(o.language) } : {}),
+    engine: (ENGINES as readonly string[]).includes(str(o.engine, 20)) ? (str(o.engine, 20) as Engine) : "footage",
+    engineReason: str(o.engineReason, 200),
     source: { trend: st, look: sl, type: sy, rhythm: sr, music: sm },
   };
 }
@@ -72,6 +90,7 @@ export function parseBrief(text: string, allowed: AllowedIds, fallback: Fallback
 /** The part of the brief the script writer reads. */
 export function briefForWriter(b: DirectorBrief, opts: { withStory?: boolean } = {}): string {
   return [
+    b.language ? `LANGUAGE: ${b.languageName ?? b.language} (${b.language}). Write the title, caption, overlayText and narration in this language. Shot prompts stay in English.` : "",
     b.concept ? `CONCEPT: ${b.concept}` : "",
     b.hook ? `HOOK (first shot): ${b.hook}` : "",
     opts.withStory !== false && b.story.length ? `STORY BEATS: ${b.story.map((s, i) => `${i + 1}) ${s}`).join(" ")}` : "",

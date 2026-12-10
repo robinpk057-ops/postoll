@@ -73,3 +73,27 @@ describe("capabilities and reference study", () => {
     expect(r.betterVersion).toEqual(["b"]);
   });
 });
+
+describe("language and engine", () => {
+  it("keeps a valid language code and engine, and falls back to footage for a wrong engine", () => {
+    const ok = parseBrief(good({ language: "ml", languageName: "Malayalam", engine: "motion", engineReason: "a tips video" }), allowedFor("cafe"), fallback());
+    expect(ok.language).toBe("ml");
+    expect(ok.languageName).toBe("Malayalam");
+    expect(ok.engine).toBe("motion");
+    const bad = parseBrief(good({ language: "not a code!", engine: "hologram" }), allowedFor("cafe"), fallback());
+    expect(bad.language).toBeUndefined();
+    expect(bad.engine).toBe("footage");
+  });
+  it("tells the script writer which language to write the words in", () => {
+    const b = parseBrief(good({ language: "hi", languageName: "Hindi" }), allowedFor("cafe"), fallback());
+    expect(briefForWriter(b)).toContain("LANGUAGE: Hindi (hi)");
+    expect(briefForWriter(parseBrief(good({}), allowedFor("cafe"), fallback()))).not.toContain("LANGUAGE:");
+  });
+  it("asks the Director for language and engine, and keeps camera notes in English", () => {
+    const p = buildDirectorPrompt({ idea: "x", kind: "cafe", totalSeconds: 10, hasRealPhotos: false, fallback: fallback() });
+    expect(p.system).toContain("LANGUAGE:");
+    expect(p.system).toContain("ENGINE:");
+    expect(p.system).toContain("never by whether photos exist");
+  });
+});
+
