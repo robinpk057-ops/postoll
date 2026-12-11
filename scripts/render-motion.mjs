@@ -69,7 +69,9 @@ const args = ["-y", "-v", "error", "-framerate", String(fps), "-i", join(dir, "f
 const hasV = !!voiceTrack, hasM = !!(music && existsSync(music));
 if (hasV) args.push("-i", voiceTrack);
 if (hasM) args.push("-i", music);
-if (hasV && hasM) args.push("-filter_complex", `[2:a]volume=0.16[m];[1:a][m]amix=inputs=2:duration=first:normalize=0,loudnorm=I=-14:TP=-3[a]`, "-map", "0:v", "-map", "[a]");
+// Music: loops to fit, fades in and out, and dips under the voice so words stay clear.
+const fadeOut = Math.max(0, total - 1.8);
+if (hasV && hasM) args.push("-filter_complex", `[2:a]aloop=loop=-1:size=2000000000,atrim=0:${total},afade=t=in:d=0.6,afade=t=out:st=${fadeOut}:d=1.6,volume=0.5[m];[1:a]asplit=2[vk][vm];[m][vk]sidechaincompress=threshold=0.02:ratio=10:attack=15:release=450:makeup=1[md];[vm][md]amix=inputs=2:duration=first:normalize=0,loudnorm=I=-14:TP=-3[a]`, "-map", "0:v", "-map", "[a]");
 else if (hasV || hasM) args.push("-af", "loudnorm=I=-14:TP=-3", "-map", "0:v", "-map", "1:a");
 args.push("-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", "-crf", "20", "-t", String(total), "-movflags", "+faststart");
 if (hasV || hasM) args.push("-c:a", "aac", "-b:a", "160k");
