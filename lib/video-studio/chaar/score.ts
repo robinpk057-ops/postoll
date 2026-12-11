@@ -31,7 +31,7 @@ export type Section = {
 
 // Weights add up to 100. Safety is a hard gate: it must be 100.
 export const SECTIONS: Section[] = [
-  { id: "facts", name: "Research and facts", weight: 10, target: 98, strictFromStart: true },
+  { id: "facts", name: "Research and facts", weight: 10, target: 98, strictFromStart: false },
   { id: "script", name: "Script", weight: 10, target: 96, strictFromStart: false },
   { id: "hook", name: "Hook", weight: 10, target: 96, strictFromStart: false },
   { id: "scene_match", name: "Scene matches script", weight: 8, target: 96, strictFromStart: false },

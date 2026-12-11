@@ -15,6 +15,10 @@ export interface MotionInput {
   totalSeconds: number; // wanted length, 12-45
   /** Facts the customer gave that must appear exactly (prices, offers, phone, address). */
   lockedFacts?: string[];
+  /** What quality judges disliked in an earlier version. The writer must fix every point. */
+  feedback?: string[];
+  /** Researched facts with sources. When given, numbers and specifics may only come from here. */
+  researchFacts?: string[];
 }
 
 /** About 2.5 spoken words per second, so a scene of N seconds gets about 2.5 x N words. */
@@ -42,6 +46,8 @@ export function buildMotionPrompt(i: MotionInput): { system: string; user: strin
       "FACTS: use only facts the customer gave. Do not turn a one-time offer into a recurring one (no \"every Friday\" unless the customer said so). Never invent prices, discounts, phone numbers, addresses, ratings, awards, names or quotes. If a fact is needed but missing, leave it out or speak in general terms.",
       "VISUAL: for every scene give \"visual\": one English sentence describing a simple flat vector illustration that matches the scene (a subject, in a simple setting). It must contain no text, letters, numbers, logos, brand names or real people's faces. Keep one consistent friendly style across all scenes.",
       "VARIETY: do not make every scene the same type. Open with a strong hook, end on a clear call to action.",
+      "HOOK: the first scene must stop a scrolling viewer within two seconds with a concrete stake, a surprising question or a bold specific promise. Never open with only a greeting or a bare topic such as \"Are you buying a home?\".",
+      "SUBSTANCE: every scene must give something specific and useful. Name the actual items (for example which costs, which documents) instead of saying \"other things\". No filler lines, no repeated ideas, and do not repeat the on-screen words in the spoken line.",
       "Return strict JSON only, no commentary:",
       '{"palette":"warm","accent":"#ff4b1f","scenes":[{"type":"title","seconds":3,"kicker":"","big":"","heading":"","body":"","n":"","icon":"","brand":"","cta":"","say":"","visual":""}]}',
       "Leave out fields a scene does not use.",
@@ -50,6 +56,8 @@ export function buildMotionPrompt(i: MotionInput): { system: string; user: strin
       i.businessName ? `Business: ${i.businessName}` : "",
       `Idea: ${i.idea.slice(0, 1200)}`,
       i.lockedFacts?.length ? `Facts that must be used exactly as written: ${i.lockedFacts.join(" | ")}` : "",
+      i.researchFacts?.length ? `Researched facts you may use. Numbers, rules and specifics must come ONLY from this list or from the facts above, never invented:\n- ${i.researchFacts.join("\n- ")}` : "Research found no facts for this topic: give only general, safe advice and no numbers, percentages or rules.",
+      i.feedback?.length ? `An earlier version was rejected by quality judges. Fix every point, and keep what was good: ${i.feedback.join(" ; ").slice(0, 1500)}` : "",
     ].filter(Boolean).join("\n"),
   };
 }
@@ -78,8 +86,9 @@ export function paceReport(plan: MotionPlan): Array<{ index: number; seconds: nu
 export function createMotionWriter(chat: MotionChat, log: (m: string) => void = () => {}) {
   return async (input: MotionInput): Promise<MotionPlan | null> => {
     try {
-      const plan = parseMotionAnswer(await chat(buildMotionPrompt(input)), input.language);
-      if (!plan) log("motion_writer_unusable_answer");
+      const text = await chat(buildMotionPrompt(input));
+      const plan = parseMotionAnswer(text, input.language);
+      if (!plan) log(`motion_writer_unusable_answer: starts "${text.slice(0, 160).replace(/\s+/g, " ")}" ... ends "${text.slice(-120).replace(/\s+/g, " ")}" (${text.length} characters)`);
       return plan;
     } catch (e) {
       log(`motion_writer_failed: ${e instanceof Error ? e.message : "unknown"}`);

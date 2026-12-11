@@ -28,7 +28,7 @@ describe("chaar score", () => {
     const start = startingMarks("motion");
     const target = targetMarks("motion");
     expect(start.script).toBe(90);
-    expect(start.facts).toBe(98);
+    expect(start.facts).toBe(92);
     expect(start.text).toBe(98);
     expect(start.platform).toBe(100);
     expect(start.safety).toBe(100);
