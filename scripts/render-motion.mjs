@@ -42,13 +42,22 @@ for (let i = 0; i < n; i++) {
 }
 await browser.close();
 
+// Gemini voices end with a short loud click. Cut the last 0.2 s and fade out so no scratch is heard after a line.
+function cleanTail(file) {
+  const r = spawnSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", file], { encoding: "utf8" });
+  const d = Number(String(r.stdout).trim());
+  if (!(d > 0.6)) return "";
+  const end = (d - 0.2).toFixed(3);
+  return `atrim=end=${end},afade=t=out:st=${(d - 0.24).toFixed(3)}:d=0.04,`;
+}
+
 // Voice track: each scene's voice starts a little after the scene starts; silence fills the rest.
 let voiceTrack = null;
 if (voices.some(Boolean)) {
   const inputs = [], filters = [];
   let start = 0, k = 0;
   plan.scenes.forEach((s, i) => {
-    if (voices[i]) { inputs.push("-i", voices[i]); filters.push(`[${k}:a]aresample=24000,adelay=${Math.round((start + 0.25) * 1000)}:all=1[v${k}]`); k++; }
+    if (voices[i]) { inputs.push("-i", voices[i]); filters.push(`[${k}:a]aresample=24000,${cleanTail(voices[i])}adelay=${Math.round((start + 0.25) * 1000)}:all=1[v${k}]`); k++; }
     start += s.seconds;
   });
   const mix = filters.join(";") + ";" + Array.from({ length: k }, (_, j) => `[v${j}]`).join("") + `amix=inputs=${k}:normalize=0:dropout_transition=0[vo]`;
