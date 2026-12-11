@@ -60,8 +60,8 @@ const args = ["-y", "-v", "error", "-framerate", String(fps), "-i", join(dir, "f
 const hasV = !!voiceTrack, hasM = !!(music && existsSync(music));
 if (hasV) args.push("-i", voiceTrack);
 if (hasM) args.push("-i", music);
-if (hasV && hasM) args.push("-filter_complex", `[2:a]volume=0.16[m];[1:a][m]amix=inputs=2:duration=first:normalize=0,loudnorm=I=-14:TP=-1.5[a]`, "-map", "0:v", "-map", "[a]");
-else if (hasV || hasM) args.push("-af", "loudnorm=I=-14:TP=-1.5", "-map", "0:v", "-map", "1:a");
+if (hasV && hasM) args.push("-filter_complex", `[2:a]volume=0.16[m];[1:a][m]amix=inputs=2:duration=first:normalize=0,loudnorm=I=-14:TP=-3[a]`, "-map", "0:v", "-map", "[a]");
+else if (hasV || hasM) args.push("-af", "loudnorm=I=-14:TP=-3", "-map", "0:v", "-map", "1:a");
 args.push("-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", "-crf", "20", "-t", String(total), "-movflags", "+faststart");
 if (hasV || hasM) args.push("-c:a", "aac", "-b:a", "160k");
 args.push(outPath);
