@@ -26,6 +26,14 @@ export interface MotionScene {
   /** Outro: brand name and call to action */
   brand?: string;
   cta?: string;
+  /** The words the voice says over this scene, in the customer's language (about 2.5 words per second). */
+  say?: string;
+  /** English description of the flat illustration for this scene. Never contains text or logos. */
+  visual?: string;
+  /** Filled later by our own code: seconds from scene start at which each spoken word begins. */
+  wordStarts?: number[];
+  /** Filled later: address of the generated picture. */
+  image?: string;
 }
 
 export interface MotionPlan {
@@ -66,7 +74,9 @@ export function parseMotionPlan(raw: unknown, fallbackLanguage = "en"): MotionPl
     const scene: MotionScene = {
       type, seconds,
       kicker: clip(o.kicker, 60), heading: clip(o.heading, 70), big: clip(o.big, 12), body: clip(o.body, 110),
-      n: clip(o.n, 3), brand: clip(o.brand, 40), cta: clip(o.cta, 50), ...(icon ? { icon } : {}),
+      n: clip(o.n, 3), brand: clip(o.brand, 40), cta: clip(o.cta, 50), say: clip(o.say, 240),
+      visual: typeof o.visual === "string" ? o.visual.replace(/\s+/g, " ").trim().slice(0, 240) || undefined : undefined,
+      ...(icon ? { icon } : {}),
     };
     // A scene with nothing to show is dropped.
     if (!(scene.heading || scene.big || scene.body || scene.brand)) continue;
@@ -76,7 +86,10 @@ export function parseMotionPlan(raw: unknown, fallbackLanguage = "en"): MotionPl
   // Keep the total inside the allowed length by scaling all scenes together.
   const total = scenes.reduce((a, s) => a + s.seconds, 0);
   const target = Math.min(MAX_TOTAL, Math.max(MIN_TOTAL, total));
-  if (Math.abs(target - total) > 0.01) for (const s of scenes) s.seconds = Math.round(s.seconds * (target / total) * 100) / 100;
+  if (Math.abs(target - total) > 0.01) {
+    const round = target < total ? Math.floor : Math.ceil; // never end up past the limit by a rounding hair
+    for (const s of scenes) s.seconds = round(s.seconds * (target / total) * 100) / 100;
+  }
   const language = typeof r.language === "string" && /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$/.test(r.language) ? r.language : fallbackLanguage;
   const palette = PALETTES.find((p) => p === r.palette) ?? "warm";
   const accent = typeof r.accent === "string" && /^#[0-9a-fA-F]{6}$/.test(r.accent) ? r.accent : undefined;
