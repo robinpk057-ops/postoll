@@ -7,6 +7,10 @@ export type Rating = {
   videoId: string;
   pass: boolean;
   reason?: ReasonCode;
+  /** Every reason picked, main one first. */
+  reasons?: ReasonCode[];
+  /** The rater's own words. */
+  note?: string;
   rater: string;
   language: string;
   at: string;

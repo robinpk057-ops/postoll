@@ -54,9 +54,10 @@ export function loudnessCheck(lufs: number, truePeakDb: number): Check {
   return { score: Math.max(0, score), issues };
 }
 
-/** Frames that are almost fully black or white signal a blank scene (hard fail). */
+/** Frames that are almost fully black or white signal a blank scene (hard fail).
+ *  Brightness is the 0-255 luma average of a frame; video black is about 16 and white about 235. */
 export function blankFrameCheck(meanBrightnessByFrame: number[]): Check {
-  const bad = meanBrightnessByFrame.filter((v) => v < 3 || v > 252).length;
+  const bad = meanBrightnessByFrame.filter((v) => v < 18 || v > 238).length;
   if (bad === 0) return { score: 100, issues: [] };
   return { score: 0, hardFail: "blank_frame", issues: [`${bad} blank frame(s)`] };
 }
